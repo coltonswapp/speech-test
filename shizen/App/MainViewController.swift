@@ -257,6 +257,7 @@ final class MainViewController: UIViewController {
     /// for this uid, then just the paywall. Nothing leads into the app without access.
     private func presentAccessGateIfNeeded() {
         guard view.window != nil else { return }
+        // What's New currently only runs for users who have access, which matches today's hard paywall. If the paywall becomes dismissible, decide whether free users should see What's New too.
         if ProMembership.hasAccess {
             guard !isPresentingAuthGate else { return }
             presentWhatsNewFlowIfNeeded()

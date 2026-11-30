@@ -3,8 +3,10 @@
 //  shizen
 //
 //  Review invite page sheet. First visit: Continue triggers StoreKit requestReview
-//  (a no-op in TestFlight). Later visits: Write a review opens the App Store product
-//  page when an ID is configured. No star control; quotes render only when provided.
+//  (a no-op in TestFlight) and the button becomes Write a review in-session.
+//  Later feature updates still show this screen unless they tapped Write a review.
+//  Write a review opens the App Store product page when an ID is configured.
+//  No star control; quotes render only when provided.
 //
 
 import CSFeedbackKitUI
@@ -240,7 +242,6 @@ final class ReviewInviteViewController: UIViewController {
     private func requestReview() {
         if !isPreview {
             WhatsNewStore.markContinueTapped()
-            WhatsNewStore.markLeftReview()
         }
         hasRequestedReviewThisSession = true
         if let scene = view.window?.windowScene {

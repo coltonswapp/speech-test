@@ -53,7 +53,7 @@ enum WhatsNewStore {
         markLeftReview()
     }
 
-    /// Cooldown after the first-visit Continue (StoreKit prompt) or Write a review.
+    /// Cooldown only after Write a review (opened the App Store write-review page).
     static func markLeftReview() {
         defaults.set(true, forKey: hasLeftReviewKey)
     }

@@ -30,6 +30,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>SHIZEN_APP_STORE_ID</key>
+	<string></string>
 	<key>SHIZEN_CMS_BASE_URL</key>
 	<string>https://shizen-studio.vercel.app</string>
 	<key>SHIZEN_LLM_GATEWAY_URL</key>

@@ -256,7 +256,13 @@ final class MainViewController: UIViewController {
     /// Signed in without a trial or subscription: listen-first until its lesson steps are done
     /// for this uid, then just the paywall. Nothing leads into the app without access.
     private func presentAccessGateIfNeeded() {
-        guard !ProMembership.hasAccess, !isPresentingAuthGate else { return }
+        guard view.window != nil else { return }
+        if ProMembership.hasAccess {
+            guard !isPresentingAuthGate else { return }
+            presentWhatsNewFlowIfNeeded()
+            return
+        }
+        guard !isPresentingAuthGate else { return }
         let presenter = navigationController ?? self
         if let presented = presenter.presentedViewController {
             // The login sheet calls back here once it's gone.
@@ -274,6 +280,13 @@ final class MainViewController: UIViewController {
         let mode: ListenFirstOnboardingHostController.Mode =
             OnboardingStore.hasFinishedLessonStepsForCurrentUser ? .paywallOnly : .fullFlow
         presenter.present(ListenFirstOnboardingHostController(mode: mode), animated: false)
+    }
+
+    /// After the user is in the main app — not during auth, onboarding, or the paywall.
+    private func presentWhatsNewFlowIfNeeded() {
+        let presenter = navigationController ?? self
+        guard presenter.presentedViewController == nil else { return }
+        WhatsNewFlowPresenter.presentIfNeeded(from: presenter)
     }
 
     private func presentLoginSheet() {

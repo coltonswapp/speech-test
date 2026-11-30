@@ -1,0 +1,170 @@
+//
+//  WhatsNewFlowPresenter.swift
+//  shizen
+//
+//  Presents What's New, then the review invite, as a page sheet after the user
+//  is in the main app. Preview is compiled out of Release.
+//
+
+import UIKit
+
+enum WhatsNewFlowPresenter {
+    static let presentationIdentifier = "shizen.whatsNew"
+
+    private static var didOfferThisLaunch = false
+
+    /// Production path: once per launch, after auth / onboarding / paywall.
+    static func presentIfNeeded(from presenter: UIViewController) {
+        guard !didOfferThisLaunch else { return }
+        guard presenter.presentedViewController == nil else { return }
+
+        let changelog = WhatsNewChangelog.load()
+        let current = AppVersion.current
+        guard WhatsNewStore.shouldPresentWhatsNew(changelog: changelog, current: current) else {
+            didOfferThisLaunch = true
+            return
+        }
+        guard let current, let release = changelog.release(for: current) else {
+            didOfferThisLaunch = true
+            return
+        }
+
+        didOfferThisLaunch = true
+        present(
+            from: presenter,
+            release: release,
+            version: current,
+            quotes: changelog.reviewQuotes,
+            isPreview: false
+        )
+    }
+
+    #if DEBUG
+    /// Settings → Debug → Playground. Does not record last-seen or review cooldown.
+    static func presentPreview(from presenter: UIViewController) {
+        let changelog = WhatsNewChangelog.load()
+        let current = AppVersion.current ?? AppVersion("1.0")!
+        let release = changelog.release(for: current)
+            ?? changelog.releases.first
+            ?? WhatsNewChangelog.Release(
+                version: current.featureKey,
+                items: [
+                    WhatsNewChangelog.Item(
+                        symbol: "sparkles",
+                        title: "PLACEHOLDER: First highlight",
+                        body: "PLACEHOLDER: Add a 1.0 entry in whats_new.json to preview real copy.",
+                        placeholder: true
+                    ),
+                ]
+            )
+        present(
+            from: presenter,
+            release: release,
+            version: current,
+            quotes: changelog.reviewQuotes,
+            isPreview: true
+        )
+    }
+    #endif
+
+    private static func present(
+        from presenter: UIViewController,
+        release: WhatsNewChangelog.Release,
+        version: AppVersion,
+        quotes: [WhatsNewChangelog.ReviewQuote],
+        isPreview: Bool
+    ) {
+        let sheet = WhatsNewSheetController(
+            release: release,
+            version: version,
+            quotes: quotes,
+            isPreview: isPreview
+        )
+        presenter.present(sheet, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+}
+
+final class WhatsNewSheetController: UINavigationController, UIAdaptivePresentationControllerDelegate {
+    private let version: AppVersion
+    private let quotes: [WhatsNewChangelog.ReviewQuote]
+    private let isPreview: Bool
+    private var didFinishWhatsNew = false
+
+    init(
+        release: WhatsNewChangelog.Release,
+        version: AppVersion,
+        quotes: [WhatsNewChangelog.ReviewQuote],
+        isPreview: Bool
+    ) {
+        self.version = version
+        self.quotes = quotes
+        self.isPreview = isPreview
+        super.init(nibName: nil, bundle: nil)
+
+        restorationIdentifier = WhatsNewFlowPresenter.presentationIdentifier
+        modalPresentationStyle = .pageSheet
+        // Stay on What's New until Continue or X; both move to the review invite.
+        isModalInPresentation = true
+        if let sheet = sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            sheet.prefersEdgeAttachedInCompactHeight = true
+            sheet.applySolidNonLargeBackground(ExperimentPalette.pageBackground)
+        }
+
+        let whatsNew = WhatsNewViewController(release: release, version: version)
+        whatsNew.onContinue = { [weak self] in self?.finishWhatsNew(showReview: true) }
+        whatsNew.onClose = { [weak self] in self?.finishWhatsNew(showReview: true) }
+        setViewControllers([whatsNew], animated: false)
+        setNavigationBarHidden(false, animated: false)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = ExperimentPalette.pageBackground
+        presentationController?.delegate = self
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        navigationBar.standardAppearance = appearance
+        navigationBar.scrollEdgeAppearance = appearance
+        navigationBar.compactAppearance = appearance
+        navigationBar.tintColor = .label
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finishWhatsNew(showReview: false)
+    }
+
+    private func finishWhatsNew(showReview: Bool) {
+        if !didFinishWhatsNew {
+            didFinishWhatsNew = true
+            if !isPreview {
+                WhatsNewStore.recordLastSeen(version)
+            }
+        }
+
+        guard showReview else { return }
+        let skipReview = !isPreview && WhatsNewStore.hasLeftReview
+        if skipReview {
+            dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
+            return
+        }
+        showReviewInvite()
+    }
+
+    private func showReviewInvite() {
+        if viewControllers.last is ReviewInviteViewController { return }
+        isModalInPresentation = false
+        let review = ReviewInviteViewController(quotes: quotes, isPreview: isPreview)
+        review.onClose = { [weak self] in
+            self?.dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+        let animated = !UIAccessibility.isReduceMotionEnabled
+        setViewControllers([review], animated: animated)
+    }
+}

@@ -37,4 +37,11 @@ enum ClipSeenStore {
         }
         UserDefaults.standard.set(order, forKey: key)
     }
+
+    /// Forgets every watched clip, for account deletion.
+    static func clear() {
+        order = []
+        ids = []
+        UserDefaults.standard.removeObject(forKey: key)
+    }
 }

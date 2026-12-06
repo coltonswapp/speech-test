@@ -38,6 +38,13 @@ enum ClipFeedLevel {
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 
+    /// Back to unset (every level), for account deletion. No analytics: the account is gone.
+    static func clear() {
+        guard UserDefaults.standard.object(forKey: key) != nil else { return }
+        UserDefaults.standard.removeObject(forKey: key)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
     /// The onboarding answer's level. A guess the learner can change in Profile.
     static func level(for answer: TutorLevel) -> Int {
         switch answer {

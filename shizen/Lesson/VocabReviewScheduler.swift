@@ -124,4 +124,11 @@ enum VocabReviewSettings {
             NotificationCenter.default.post(name: didChange, object: nil)
         }
     }
+
+    /// Back to `defaultNewCardsPerDay`, for account deletion.
+    static func reset() {
+        guard UserDefaults.standard.object(forKey: newCardsPerDayKey) != nil else { return }
+        UserDefaults.standard.removeObject(forKey: newCardsPerDayKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
 }

@@ -2,7 +2,7 @@
 //  UserProfileViewController.swift
 //  shizen
 //
-//  Signed-in account: identity, progress stats, plan, and log out.
+//  Signed-in account: identity, progress stats, plan, log out, and account deletion.
 //
 
 import UIKit
@@ -18,6 +18,7 @@ final class UserProfileViewController: UIViewController {
         case study
         case membership
         case logOut
+        case deleteAccount
         case hana
 
         var title: String? {
@@ -28,7 +29,7 @@ final class UserProfileViewController: UIViewController {
             case .library: return "Clips"
             case .study: return "Flashcards"
             case .membership: return "Membership"
-            case .logOut, .hana: return nil
+            case .logOut, .deleteAccount, .hana: return nil
             }
         }
     }
@@ -42,6 +43,7 @@ final class UserProfileViewController: UIViewController {
         case newCardsPerDay(Int)
         case plan(isPro: Bool)
         case logOut
+        case deleteAccount
         case hana
     }
 
@@ -50,6 +52,7 @@ final class UserProfileViewController: UIViewController {
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var deletionOverlay: UIView?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -249,6 +252,20 @@ final class UserProfileViewController: UIViewController {
                 cell.contentConfiguration = content
             }
 
+        case .deleteAccount:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Delete Account",
+                subtitle: nil,
+                symbolName: "trash",
+                accessories: []
+            )
+            if var content = cell.contentConfiguration as? UIListContentConfiguration {
+                content.textProperties.color = .systemRed
+                content.imageProperties.tintColor = .systemRed
+                cell.contentConfiguration = content
+            }
+
         case .hana:
             cell.contentConfiguration = ProfileHanaContentConfiguration()
             cell.accessories = []
@@ -265,7 +282,7 @@ final class UserProfileViewController: UIViewController {
         let savedClips = SavedClipStore.shared
         var sections: [Section] = [.account, .progress]
         if !levels.isEmpty { sections.append(.levels) }
-        sections += [.library, .study, .membership, .logOut, .hana]
+        sections += [.library, .study, .membership, .logOut, .deleteAccount, .hana]
         snapshot.appendSections(sections)
         snapshot.appendItems([.identity(title: account.title, subtitle: account.subtitle)], toSection: .account)
 
@@ -289,6 +306,7 @@ final class UserProfileViewController: UIViewController {
         snapshot.appendItems([.newCardsPerDay(VocabReviewSettings.newCardsPerDay)], toSection: .study)
         snapshot.appendItems([.plan(isPro: ProMembership.isPro)], toSection: .membership)
         snapshot.appendItems([.logOut], toSection: .logOut)
+        snapshot.appendItems([.deleteAccount], toSection: .deleteAccount)
         snapshot.appendItems([.hana], toSection: .hana)
 
         dataSource.apply(snapshot, animatingDifferences: view.window != nil)
@@ -501,12 +519,115 @@ final class UserProfileViewController: UIViewController {
         })
         present(alert, animated: true)
     }
+
+    // MARK: - Delete account
+
+    private func confirmDeleteAccount() {
+        let alert = UIAlertController(
+            title: "Delete your account?",
+            message: "This permanently deletes your account and everything saved to it, including your progress, flashcards, and saved clips. It can’t be undone. You’ll confirm with \(Self.providerName) first.\n\nDeleting your account doesn’t cancel your subscription. To stop being charged, cancel it in your App Store subscriptions.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Manage Subscription", style: .default) { [weak self] _ in
+            self?.openSubscriptionManagement()
+        })
+        alert.addAction(UIAlertAction(title: "Delete Account", style: .destructive) { [weak self] _ in
+            self?.deleteAccount()
+        })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private static var providerName: String {
+        switch AuthService.shared.signInProvider {
+        case .apple: "Apple"
+        case .google: "Google"
+        case nil: "your sign-in"
+        }
+    }
+
+    /// RevenueCat's manage sheet when there's a plan to manage, otherwise the App Store's subscriptions page.
+    private func openSubscriptionManagement() {
+        if Self.canManageSubscription {
+            showManageSubscriptions()
+        } else if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func deleteAccount() {
+        setDeletionInProgress(true)
+        Task {
+            do {
+                try await AuthService.shared.deleteAccount(presenting: self)
+                setDeletionInProgress(false)
+                popIfVisible()
+            } catch AuthServiceError.canceled {
+                setDeletionInProgress(false)
+            } catch {
+                setDeletionInProgress(false)
+                let failure = UIAlertController(
+                    title: "Couldn’t delete account",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                failure.addAction(UIAlertAction(title: "OK", style: .default))
+                present(failure, animated: true)
+            }
+        }
+    }
+
+    /// Blocks the screen, back button included, while deletion runs. A subview rather than a
+    /// presented alert, so the Apple or Google sign-in sheet can still present from here.
+    private func setDeletionInProgress(_ inProgress: Bool) {
+        navigationController?.isModalInPresentation = inProgress
+        guard inProgress else {
+            deletionOverlay?.removeFromSuperview()
+            deletionOverlay = nil
+            return
+        }
+        guard deletionOverlay == nil else { return }
+        let host: UIView = navigationController?.view ?? view
+
+        let overlay = UIView()
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.color = .white
+        spinner.startAnimating()
+        let label = UILabel()
+        label.text = "Deleting account…"
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.textColor = .white
+        let stack = UIStackView(arrangedSubviews: [spinner, label])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(stack)
+        overlay.isAccessibilityElement = true
+        overlay.accessibilityLabel = label.text
+        overlay.accessibilityTraits = .updatesFrequently
+
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+        ])
+        deletionOverlay = overlay
+        UIAccessibility.post(notification: .screenChanged, argument: overlay)
+    }
 }
 
 extension UserProfileViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .logOut, .savedClips, .newCardsPerDay, .feedLevel, .plan: true
+        case .logOut, .deleteAccount, .savedClips, .newCardsPerDay, .feedLevel, .plan: true
         default: false
         }
     }
@@ -516,6 +637,8 @@ extension UserProfileViewController: UICollectionViewDelegate {
         switch dataSource.itemIdentifier(for: indexPath) {
         case .logOut:
             confirmLogOut()
+        case .deleteAccount:
+            confirmDeleteAccount()
         case .newCardsPerDay:
             chooseNewCardsPerDay(sourceView: collectionView.cellForItem(at: indexPath))
         case .feedLevel:

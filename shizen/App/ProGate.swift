@@ -97,6 +97,13 @@ enum FreeClipAllowance {
         Analytics.track(.freeClipUsed, ["clip_id": clipID])
     }
 
+    /// Drops a deleted account's grant.
+    static func removeGrant(forUserId uid: String) {
+        var all = stored
+        guard all.removeValue(forKey: uid) != nil else { return }
+        UserDefaults.standard.set(all, forKey: storageKey)
+    }
+
     private static var stored: [String: [String: Any]] {
         UserDefaults.standard.dictionary(forKey: storageKey) as? [String: [String: Any]] ?? [:]
     }

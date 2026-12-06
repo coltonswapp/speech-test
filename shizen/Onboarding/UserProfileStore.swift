@@ -28,6 +28,11 @@ final class UserProfileStore {
 
     private init() {}
 
+    /// Drops the cached profile, for account deletion.
+    func clear() {
+        profile = nil
+    }
+
     /// Creates the profile when a signed-in user has finished onboarding and the buffer is still on device.
     /// A missing document is created. An existing document is read and the buffer is dropped.
     /// Landing sign-in does not call this with a saved completion flag, so it does not create an empty profile.

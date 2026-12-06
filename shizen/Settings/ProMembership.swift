@@ -62,6 +62,14 @@ enum ProMembership {
         NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
 
+    /// Drops a deleted account's cached state.
+    static func removeState(forUserId uid: String) {
+        var states = storedStates
+        guard states.removeValue(forKey: uid) != nil else { return }
+        UserDefaults.standard.set(states, forKey: statesKey)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+
     private static var storedStates: [String: String] {
         UserDefaults.standard.dictionary(forKey: statesKey) as? [String: String] ?? [:]
     }

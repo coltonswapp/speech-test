@@ -68,6 +68,20 @@ enum OnboardingStore {
         return try? JSONDecoder().decode(PersistedOnboardingAnswers.self, from: data)
     }
 
+    /// Forgets a deleted account on this device, so a later sign-up gets the full onboarding.
+    static func forgetUser(_ uid: String) {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: completedUserIdKey) == uid {
+            defaults.removeObject(forKey: completedUserIdKey)
+            hasCompletedOnboarding = false
+        }
+        let finished = lessonStepsFinishedUserIds
+        if finished.contains(uid) {
+            defaults.set(finished.filter { $0 != uid }, forKey: lessonStepsFinishedKey)
+        }
+        clearAnswers()
+    }
+
     /// Removes the answer buffer. Leaves `hasCompletedOnboarding` in place.
     static func clearAnswers() {
         UserDefaults.standard.removeObject(forKey: answersKey)

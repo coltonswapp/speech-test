@@ -7,6 +7,12 @@ import { requireFirebaseUser, requireStaff, type AuthVariables } from "./auth.js
 import { FEATURE_NAMES, featureNamed, modelFor } from "./features/index.js";
 import { FeedbackError, newRequestId, recordFeedback } from "./feedback.js";
 import { feedbackExpiry, requireFeedbackHmacKey, retentionDays, signFeedbackToken } from "./feedback-token.js";
+import {
+  captureGeminiFailure,
+  describeGeminiFailure,
+  shutdownErrorTracking,
+  type GeminiFailureDetails,
+} from "./error-tracking.js";
 import { createGeminiClient, UpstreamError } from "./gemini.js";
 import { recordLessonFeedback } from "./lesson-feedback.js";
 import { recordLessonReport } from "./lesson-report.js";
@@ -72,11 +78,25 @@ async function generate(c: Context<Env>) {
     ({ json, usage } = await gemini.generateJSON(model, feature.build(input)));
   } catch (err) {
     if (err instanceof UpstreamError) {
+      const latencyMs = Date.now() - startedAt;
+      // No cause means Gemini answered but sent no text.
+      const details: GeminiFailureDetails =
+        err.cause !== undefined ? describeGeminiFailure(err.cause) : { reason: "empty_output" };
       log("ERROR", "llm upstream error", {
         ...logContext,
-        latencyMs: Date.now() - startedAt,
+        latencyMs,
+        reason: details.reason,
+        status: details.status,
         error: err.message,
         cause: err.cause instanceof Error ? err.cause.message : err.cause ? String(err.cause) : undefined,
+      });
+      await captureGeminiFailure(err, {
+        details,
+        model,
+        feature: featureName,
+        route: c.req.path,
+        distinctId: logContext.user,
+        latencyMs,
       });
       return c.json({ error: "upstream_error" }, 502);
     }
@@ -87,11 +107,20 @@ async function generate(c: Context<Env>) {
   try {
     result = feature.parseResult(json, input);
   } catch (err) {
+    const latencyMs = Date.now() - startedAt;
     log("ERROR", "llm bad model output", {
       ...logContext,
-      latencyMs: Date.now() - startedAt,
+      latencyMs,
       error: (err as Error).message,
       rawOutput: json.slice(0, 1000),
+    });
+    await captureGeminiFailure(err, {
+      details: { reason: "bad_output" },
+      model,
+      feature: featureName,
+      route: c.req.path,
+      distinctId: logContext.user,
+      latencyMs,
     });
     return c.json({ error: "upstream_error" }, 502);
   }
@@ -241,5 +270,7 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
 });
 
 process.on("SIGTERM", () => {
-  server.close(() => process.exit(0));
+  server.close(() => {
+    void shutdownErrorTracking().finally(() => process.exit(0));
+  });
 });

@@ -17,6 +17,7 @@ import {
   type SynthesizeVoiceTake,
   type VoiceTakeStore,
 } from "@/lib/tts/voice-takes-batch";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 const SAMPLE_RATE = 24_000;
 
@@ -57,13 +58,14 @@ export const synthesizeVoiceTake: SynthesizeVoiceTake = async (voice) => {
   const apiKey = getProviderKey("gemini");
   if (!apiKey) throw new VoiceTakeConfigError("Missing Gemini API key.");
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(
+    const res = await fetchGemini(
       `https://generativelanguage.googleapis.com/v1beta/models/${VOICE_TAKES_MODEL}:generateContent`,
       {
         method: "POST",
         headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
         body: JSON.stringify(buildGeminiSinglePayload({ text: VOICE_TAKES_SAMPLE_TEXT, voice })),
-      }
+      },
+      { feature: "voice_takes", model: VOICE_TAKES_MODEL }
     );
     if (res.status === 429) throw parseGeminiQuotaError(await res.text());
     // One quick retry on a transient server error, then report it.

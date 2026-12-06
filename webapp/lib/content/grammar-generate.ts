@@ -7,6 +7,7 @@ import {
 } from "@/lib/gemini/text-model";
 import { grammarPointSchema, type GrammarPointInput } from "@/lib/content/types";
 import { validatePoint } from "@/lib/content/validator";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 // Ported from GrammarContentKit/Sources/GrammarContentKit/GrammarPointGenerator.swift
 // and GrammarSectionGenerator.swift. Prompt structure, retry loop (up to 3
@@ -49,7 +50,7 @@ async function requestGemini(
 ): Promise<string> {
   const model = geminiTextModel();
   const thinkingConfig = geminiThinkingConfig(model, "low");
-  const response = await fetch(
+  const response = await fetchGemini(
     geminiGenerateContentUrl(model),
     {
       method: "POST",
@@ -66,7 +67,8 @@ async function requestGemini(
           ...(thinkingConfig ? { thinkingConfig } : {}),
         },
       }),
-    }
+    },
+    { feature: "grammar_generate", model }
   );
 
   if (!response.ok) {

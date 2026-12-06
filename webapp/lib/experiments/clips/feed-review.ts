@@ -6,6 +6,7 @@ import { geminiGenerateContentUrl, geminiThinkingConfig } from "@/lib/gemini/tex
 import { ClipPipelineError } from "@/lib/experiments/clips/asr";
 import type { ClipDraft, GeminiTokenCounts } from "@/lib/experiments/clips/types";
 import { geminiTokenCounts } from "@/lib/experiments/clips/usage";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 const responseSchema = z.object({ suitable: z.boolean(), reason: z.string() });
 
@@ -50,7 +51,7 @@ export async function reviewClipForFeed(
     modelOverride ?? (process.env.GEMINI_FEED_MODEL?.trim() || GEMINI_FEED_MODEL_DEFAULT);
   const thinkingConfig = geminiThinkingConfig(model, "low");
 
-  const response = await fetch(geminiGenerateContentUrl(model), {
+  const response = await fetchGemini(geminiGenerateContentUrl(model), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -66,7 +67,9 @@ export async function reviewClipForFeed(
       },
     }),
     signal: AbortSignal.timeout(120_000),
-  });
+  },
+  { feature: "clip_feed_review", model }
+);
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new ClipPipelineError(

@@ -154,6 +154,7 @@ final class SettingsViewController: UIViewController {
         case teamNote
         case teamNoteHana
         case sentenceScrub
+        case whatsNew
 
         var title: String {
             switch self {
@@ -204,7 +205,8 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "Team note"
             case .teamNoteHana: return "Team note · Hana"
             case .sentenceScrub: return "Breakdown"
-            }
+            case .whatsNew: return "What's New"
+        }
         }
 
         var subtitle: String {
@@ -256,7 +258,8 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "Pre-paywall letter from the team · Continue opens the paywalls"
             case .teamNoteHana: return "Same note told by Hana in chat bubbles · Continue opens the paywalls"
             case .sentenceScrub: return "Sentence view · この桜は何色ですか？"
-            }
+            case .whatsNew: return "Feature changelog sheet, then review invite"
+        }
         }
 
         var symbolName: String {
@@ -308,7 +311,8 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "envelope.open"
             case .teamNoteHana: return "bubble.left.and.text.bubble.right"
             case .sentenceScrub: return "text.magnifyingglass"
-            }
+            case .whatsNew: return "sparkle"
+        }
         }
     }
 
@@ -758,6 +762,7 @@ final class SettingsViewController: UIViewController {
         case .playground:
             pushDetailList(title: link.title) { [weak self] in
                 self?.debugItems([
+                    .whatsNew,
                     .onboarding,
                     .listenFirstOnboarding,
                     .immersionOnboarding,
@@ -1167,6 +1172,10 @@ final class SettingsViewController: UIViewController {
                 ),
                 animated: true
             )
+        case .whatsNew:
+            #if DEBUG
+            WhatsNewFlowPresenter.presentPreview(from: navigationController ?? self)
+            #endif
         }
     }
 

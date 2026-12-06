@@ -12,6 +12,7 @@ import {
 } from "@/lib/experiments/clips/tags";
 import type { ClipDraft, GeminiTokenCounts } from "@/lib/experiments/clips/types";
 import { geminiTokenCounts } from "@/lib/experiments/clips/usage";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 /** Tag step: one Gemini call over title, channel and transcript (no audio). */
 export async function tagClip(
@@ -32,7 +33,7 @@ export async function tagClip(
   const model = modelOverride ?? (process.env.GEMINI_TAG_MODEL?.trim() || GEMINI_TAG_MODEL_DEFAULT);
   const thinkingConfig = geminiThinkingConfig(model, "low");
 
-  const response = await fetch(geminiGenerateContentUrl(model), {
+  const response = await fetchGemini(geminiGenerateContentUrl(model), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -44,7 +45,9 @@ export async function tagClip(
       },
     }),
     signal: AbortSignal.timeout(120_000),
-  });
+  },
+  { feature: "clip_tags", model }
+);
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new ClipPipelineError(`Gemini tagging failed (HTTP ${response.status}): ${body.slice(0, 500)}`, 502);

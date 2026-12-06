@@ -12,6 +12,7 @@ import {
   titleNeedsTranslation,
   VIDEO_TITLE_GEMINI_SCHEMA,
 } from "@/lib/experiments/clips/video-title";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 // Video title and channel from YouTube's public oEmbed endpoint: no API key,
 // and only the video id leaves Studio. It has no description, publish date or
@@ -98,7 +99,7 @@ async function translateVideoTitle(title: string): Promise<ClipVideoInfo["titleE
   if (!apiKey) throw new Error("Missing Gemini API key.");
   const model = process.env.GEMINI_TAG_MODEL?.trim() || GEMINI_TAG_MODEL_DEFAULT;
   const thinkingConfig = geminiThinkingConfig(model, "low");
-  const response = await fetch(geminiGenerateContentUrl(model), {
+  const response = await fetchGemini(geminiGenerateContentUrl(model), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -110,7 +111,9 @@ async function translateVideoTitle(title: string): Promise<ClipVideoInfo["titleE
       },
     }),
     signal: AbortSignal.timeout(30_000),
-  });
+  },
+  { feature: "clip_video_title", model }
+);
   if (!response.ok) throw new Error(`Gemini HTTP ${response.status}`);
   const json = await response.json();
   const raw = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p?.text ?? "").join("");

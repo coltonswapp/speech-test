@@ -19,6 +19,7 @@ export type {
   ConversationSpeaker,
   ConversationDialogueLine,
 } from "@/lib/tts/gemini-tts-request";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 export class GeminiTTSError extends Error {}
 
@@ -56,7 +57,7 @@ export async function synthesizeGeminiConversation(params: {
     temperature: params.temperature,
   });
 
-  const response = await fetch(
+  const response = await fetchGemini(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: "POST",
@@ -65,7 +66,8 @@ export async function synthesizeGeminiConversation(params: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
-    }
+    },
+    { feature: "tts_conversation", model }
   );
 
   if (!response.ok) {
@@ -132,7 +134,7 @@ export async function synthesizeGeminiLine(params: {
     delivery: params.delivery,
     model,
   });
-  const response = await fetch(
+  const response = await fetchGemini(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: "POST",
@@ -142,6 +144,7 @@ export async function synthesizeGeminiLine(params: {
       },
       body: JSON.stringify(payload),
     },
+    { feature: "tts_single", model },
   );
   if (response.status === 429) {
     const body = await response.text().catch(() => "");

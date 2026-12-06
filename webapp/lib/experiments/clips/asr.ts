@@ -9,6 +9,7 @@ import {
 import { ASR_PROMPT, splitLongAsrLines } from "@/lib/experiments/clips/asr-lines";
 import type { GeminiTokenCounts } from "@/lib/experiments/clips/types";
 import { geminiTokenCounts } from "@/lib/experiments/clips/usage";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 export class ClipPipelineError extends Error {
   constructor(
@@ -38,7 +39,7 @@ export async function transcribeClipAudio(
   const model = modelOverride ?? geminiAsrModel();
   const thinkingConfig = geminiThinkingConfig(model, "low");
 
-  const response = await fetch(geminiGenerateContentUrl(model), {
+  const response = await fetchGemini(geminiGenerateContentUrl(model), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -63,7 +64,9 @@ export async function transcribeClipAudio(
     }),
     // Pro can take over a minute on a 2-minute clip.
     signal: AbortSignal.timeout(240_000),
-  });
+  },
+  { feature: "clip_asr", model }
+);
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");

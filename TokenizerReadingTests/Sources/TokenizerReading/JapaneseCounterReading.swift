@@ -1,0 +1,1 @@
+../../../shizen/Dictionary/JapaneseCounterReading.swift

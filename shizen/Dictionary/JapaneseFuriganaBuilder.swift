@@ -1035,7 +1035,40 @@ enum JapaneseFuriganaBuilder {
         inSentence sentence: String? = nil
     ) {
         guard !text.isEmpty, attributed.length > 0 else { return }
+        applyFurigana(
+            to: attributed,
+            text: text,
+            font: font,
+            paragraphStyle: paragraphStyle,
+            annotations: JapaneseTokenizer.furiganaAnnotations(for: text, inSentence: sentence)
+        )
+    }
 
+    /// Applies annotations computed earlier (they depend only on the text, not the font), so a
+    /// font-size change can skip re-tokenizing.
+    static func applyFurigana(
+        to attributed: NSMutableAttributedString,
+        text: String,
+        font: UIFont,
+        annotations: [FuriganaAnnotation]
+    ) {
+        guard !text.isEmpty, attributed.length > 0 else { return }
+        applyFurigana(
+            to: attributed,
+            text: text,
+            font: font,
+            paragraphStyle: paragraphStyleForFurigana(font: font),
+            annotations: annotations
+        )
+    }
+
+    private static func applyFurigana(
+        to attributed: NSMutableAttributedString,
+        text: String,
+        font: UIFont,
+        paragraphStyle: NSParagraphStyle,
+        annotations: [FuriganaAnnotation]
+    ) {
         let fullRange = NSRange(location: 0, length: attributed.length)
         attributed.addAttribute(.paragraphStyle, value: paragraphStyle, range: fullRange)
 
@@ -1045,7 +1078,7 @@ enum JapaneseFuriganaBuilder {
             .font: rubyFont,
         ]
 
-        for furi in JapaneseTokenizer.furiganaAnnotations(for: text, inSentence: sentence) {
+        for furi in annotations {
             let range = NSRange(furi.range, in: text)
             guard range.location != NSNotFound, NSMaxRange(range) <= attributed.length else { continue }
             // `.center` widens each kanji to the ruby width (つか on 疲).

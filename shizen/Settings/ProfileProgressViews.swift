@@ -14,7 +14,7 @@ enum ProfileProgressStyle {
     enum Variant {
         /// One color per stat and per level.
         case colorful
-        /// Solid brand badges with white glyphs: yellow levels; yellow, blue
+        /// Solid brand badges with dark-ink glyphs: yellow levels; yellow, blue
         /// and pink stats.
         case yellow
     }
@@ -53,6 +53,10 @@ enum ProfileProgressStyle {
     /// Extra leading and trailing padding on level rows, beyond the cell margins.
     static let levelRowExtraInset: CGFloat = 6
 
+    /// Glyphs and labels on the bright brand badges. White washed out on yellow and
+    /// the pastel petals; the mascot themes pair these fills with dark ink.
+    static let badgeInk = MascotTheme.darkInk.uiColor
+
     static var starColor: UIColor {
         variant == .yellow ? Colors.ctaYellow : .systemYellow
     }
@@ -83,7 +87,7 @@ enum ProfileProgressStyle {
             return TileColors(
                 background: .secondarySystemGroupedBackground,
                 badge: badge,
-                symbol: .white,
+                symbol: Self.badgeInk,
                 value: .label,
                 caption: .secondaryLabel
             )
@@ -110,7 +114,7 @@ enum ProfileProgressStyle {
         case .yellow:
             return LevelColors(
                 badge: Colors.ctaYellow,
-                badgeText: .white,
+                badgeText: Self.badgeInk,
                 barFill: Colors.ctaYellow,
                 barTrack: Colors.ctaYellow.withAlphaComponent(0.22)
             )

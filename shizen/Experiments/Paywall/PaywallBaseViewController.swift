@@ -18,7 +18,7 @@ class PaywallBaseViewController: UIViewController {
     /// Subclasses assign this so purchase can show its spinner.
     var ctaButton: PaywallCTAButton?
 
-    private var isOnScreen = false
+    private(set) var isOnScreen = false
     private let selectionHaptics = UISelectionFeedbackGenerator()
     private var firstAppearedAt: Date?
     /// `reason` on `paywall_dismissed`; set by whatever closes the paywall.
@@ -30,6 +30,8 @@ class PaywallBaseViewController: UIViewController {
     private var didGrantAccess = false
     private var didTrackDismiss = false
     private var loadFailureView: UIView?
+    /// A purchase or restore is running; it grants access itself, with its package and exit reason.
+    private var isTransacting = false
 
     init(provider: PaywallProviding, placement: String? = "onboarding") {
         self.provider = provider
@@ -45,6 +47,12 @@ class PaywallBaseViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         Task { await loadOffering() }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(membershipDidChange),
+            name: ProMembership.didChangeNotification,
+            object: nil
+        )
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -53,6 +61,18 @@ class PaywallBaseViewController: UIViewController {
         if firstAppearedAt == nil { firstAppearedAt = Date() }
         // Every appearance counts, so experiment results include returning viewers.
         if let offering { trackImpression(offering) }
+        // A gate re-checks so a subscriber on a new device, or an Ask to Buy that was approved,
+        // gets through without tapping Restore.
+        if onAccessGranted != nil {
+            Task { await SubscriptionService.refresh() }
+        }
+    }
+
+    /// Access that arrived from outside this paywall (refresh, renewal, another device).
+    @objc private func membershipDidChange() {
+        guard !isTransacting, ProMembership.isEntitled else { return }
+        exitReason = "entitled"
+        _ = grantAccessIfGated(nil)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -138,15 +158,10 @@ class PaywallBaseViewController: UIViewController {
     }
 
     private static func properties(of package: PaywallPackage) -> [String: Any] {
-        let period: String = switch package.period {
-        case .weekly: "weekly"
-        case .monthly: "monthly"
-        case .annual: "annual"
-        }
         return [
             "package_id": package.identifier,
             "product_id": package.productIdentifier,
-            "period": period,
+            "period": package.period.analyticsName,
             "price": NSDecimalNumber(decimal: package.price).doubleValue,
             "currency": package.currencyCode,
             "has_trial": package.hasTrial,
@@ -233,11 +248,15 @@ class PaywallBaseViewController: UIViewController {
 
     /// Intent only. `trial_started` / `purchased` come from RevenueCat via `PurchaseAnalytics`.
     @objc func purchaseTapped() {
-        guard let package = selectedPackage else { return }
+        guard let package = selectedPackage, !isTransacting else { return }
         trackFunnel(.paywallCTATapped, Self.properties(of: package).merging(analyticsExtraProperties) { _, new in new })
         ctaButton?.isLoading = true
+        isTransacting = true
         Task {
-            defer { ctaButton?.isLoading = false }
+            defer {
+                ctaButton?.isLoading = false
+                isTransacting = false
+            }
             do {
                 let purchased = try await provider.purchase(package)
                 guard purchased else {
@@ -249,7 +268,7 @@ class PaywallBaseViewController: UIViewController {
                 guard !grantAccessIfGated(package) else { return }
                 presentAlert(
                     title: "Welcome to Pro",
-                    message: "Mock purchase of \(package.productIdentifier) succeeded.",
+                    message: provider is MockPaywallProvider ? "Mock purchase of \(package.productIdentifier) succeeded." : nil,
                     dismissAfter: true
                 )
             } catch {
@@ -263,7 +282,10 @@ class PaywallBaseViewController: UIViewController {
     }
 
     @objc func restoreTapped() {
+        guard !isTransacting else { return }
+        isTransacting = true
         Task {
+            defer { isTransacting = false }
             do {
                 let restored = try await provider.restorePurchases()
                 trackFunnel(.restoreCompleted, ["result": restored ? "restored" : "nothing"])

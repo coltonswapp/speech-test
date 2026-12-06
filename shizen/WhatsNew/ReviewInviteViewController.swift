@@ -9,7 +9,6 @@
 //  No star control; quotes render only when provided.
 //
 
-import CSFeedbackKitUI
 import StoreKit
 import UIKit
 
@@ -23,7 +22,6 @@ final class ReviewInviteViewController: UIViewController {
     private let stack = UIStackView()
     private let quotesScroll = UIScrollView()
     private let quotesStack = UIStackView()
-    private let sendFeedbackButton = UIButton(type: .system)
     private let primaryButton = PrimaryButton(type: .system)
 
     private var hasRequestedReviewThisSession = false
@@ -65,16 +63,17 @@ final class ReviewInviteViewController: UIViewController {
 
         stack.addArrangedSubview(makeHeader())
         if !quotes.isEmpty {
+            stack.addArrangedSubview(makeHanaRow())
+            stack.setCustomSpacing(16, after: stack.arrangedSubviews.last!)
             stack.addArrangedSubview(makeQuotesSection())
         }
 
-        configureSendFeedbackButton()
         primaryButton.primaryStyle = .yellow
         primaryButton.addAction(UIAction { [weak self] _ in
             self?.primaryTapped()
         }, for: .touchUpInside)
 
-        let actions = UIStackView(arrangedSubviews: [sendFeedbackButton, primaryButton])
+        let actions = UIStackView(arrangedSubviews: [primaryButton])
         actions.axis = .vertical
         actions.spacing = 8
         actions.translatesAutoresizingMaskIntoConstraints = false
@@ -148,14 +147,65 @@ final class ReviewInviteViewController: UIViewController {
         return wrap
     }
 
+    /// Hana from onboarding, introducing the quotes in a chat bubble.
+    private func makeHanaRow() -> UIView {
+        let hana = TutorChatView.makeMascot()
+        hana.set(MascotPreset.happy.expression, animated: false)
+        hana.isAccessibilityElement = false
+        hana.translatesAutoresizingMaskIntoConstraints = false
+
+        // Two lines, stacked like consecutive messages in the onboarding chat.
+        let bubbles = UIStackView(arrangedSubviews: Self.hanaLines.map {
+            TutorChatView.textBubble($0, side: .leading)
+        })
+        bubbles.axis = .vertical
+        bubbles.alignment = .leading
+        bubbles.spacing = 6
+
+        let row = UIStackView(arrangedSubviews: [hana, bubbles])
+        row.axis = .horizontal
+        row.alignment = .bottom
+        row.spacing = 8
+        NSLayoutConstraint.activate([
+            hana.widthAnchor.constraint(equalToConstant: TutorChatView.mascotSize),
+            hana.heightAnchor.constraint(equalToConstant: TutorChatView.mascotSize),
+        ])
+
+        // Keep the bubble its natural width instead of stretching to the trailing edge.
+        let wrap = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: wrap.topAnchor),
+            row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
+        ])
+        wrap.isAccessibilityElement = true
+        wrap.accessibilityLabel = "Hana: " + Self.hanaLines.joined(separator: " ")
+        return wrap
+    }
+
+    private static let hanaLines = [
+        "Other learners have been leaving the sweetest reviews. Would you add yours?",
+        "A quick review helps other learners find us. It'd mean a lot! 🌸",
+    ]
+
+    /// The carousel runs edge to edge: it overhangs the 20pt page margin on both sides, and the
+    /// cards start inset by that margin, so nothing is cut off at the sheet's padding.
     private func makeQuotesSection() -> UIView {
+        let margin: CGFloat = 20
+        let container = OverhangContainerView()
+
         quotesScroll.translatesAutoresizingMaskIntoConstraints = false
         quotesScroll.showsHorizontalScrollIndicator = false
         quotesScroll.alwaysBounceHorizontal = true
+        quotesScroll.clipsToBounds = false
         quotesStack.axis = .horizontal
         quotesStack.spacing = 12
         quotesStack.alignment = .fill
         quotesStack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(quotesScroll)
         quotesScroll.addSubview(quotesStack)
 
         for quote in quotes {
@@ -165,34 +215,20 @@ final class ReviewInviteViewController: UIViewController {
         let content = quotesScroll.contentLayoutGuide
         let frame = quotesScroll.frameLayoutGuide
         NSLayoutConstraint.activate([
+            quotesScroll.topAnchor.constraint(equalTo: container.topAnchor),
+            quotesScroll.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            quotesScroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: -margin),
+            quotesScroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: margin),
+
             quotesStack.topAnchor.constraint(equalTo: content.topAnchor),
-            quotesStack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            quotesStack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            quotesStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: margin),
+            quotesStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -margin),
             quotesStack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             quotesStack.heightAnchor.constraint(equalTo: frame.heightAnchor),
             quotesScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
         ])
         quotesScroll.accessibilityLabel = "Reviews from other people"
-        return quotesScroll
-    }
-
-    private func configureSendFeedbackButton() {
-        var config = UIButton.Configuration.plain()
-        config.title = "Send feedback"
-        config.baseForegroundColor = .secondaryLabel
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = UIFontMetrics(forTextStyle: .subheadline)
-                .scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
-            return outgoing
-        }
-        sendFeedbackButton.configuration = config
-        sendFeedbackButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        sendFeedbackButton.accessibilityLabel = "Send feedback"
-        sendFeedbackButton.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            Feedback.present(from: self)
-        }, for: .touchUpInside)
+        return container
     }
 
     // MARK: - Primary CTA
@@ -274,6 +310,9 @@ private final class ReviewQuoteCard: UIView {
         layer.borderWidth = 1
         layer.borderColor = ExperimentPalette.cardBorder.cgColor
 
+        let stars = ReviewStarsView(rating: quote.rating ?? 0)
+        stars.isHidden = quote.rating == nil
+
         let title = UILabel()
         title.text = quote.title
         title.font = UIFontMetrics(forTextStyle: .headline)
@@ -297,7 +336,7 @@ private final class ReviewQuoteCard: UIView {
         author.textColor = .tertiaryLabel
         author.numberOfLines = 0
 
-        let stack = UIStackView(arrangedSubviews: [title, body, author])
+        let stack = UIStackView(arrangedSubviews: [stars, title, body, author])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -319,5 +358,42 @@ private final class ReviewQuoteCard: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         layer.borderColor = ExperimentPalette.cardBorder.resolvedColor(with: traitCollection).cgColor
+    }
+}
+
+/// Five stars, `rating` of them filled.
+private final class ReviewStarsView: UIStackView {
+    static let maxRating = 5
+
+    init(rating: Int) {
+        super.init(frame: .zero)
+        let filled = min(max(rating, 0), Self.maxRating)
+        axis = .horizontal
+        spacing = 2
+        alignment = .leading
+        let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        for index in 0..<Self.maxRating {
+            let star = UIImageView(image: UIImage(systemName: index < filled ? "star.fill" : "star", withConfiguration: config))
+            star.tintColor = index < filled ? .systemYellow : .tertiaryLabel
+            star.contentMode = .scaleAspectFit
+            star.setContentHuggingPriority(.required, for: .horizontal)
+            addArrangedSubview(star)
+        }
+        // Hug the stars so they don't stretch across the card.
+        addArrangedSubview(UIView())
+        isAccessibilityElement = true
+        accessibilityLabel = "\(filled) out of \(Self.maxRating) stars"
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Lets touches land on subviews that hang outside its bounds (the edge-to-edge carousel).
+private final class OverhangContainerView: UIView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        return subviews.contains { !$0.isHidden && $0.point(inside: convert(point, to: $0), with: event) }
     }
 }

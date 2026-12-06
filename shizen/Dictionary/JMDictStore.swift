@@ -757,6 +757,14 @@ final class JMDictStore {
         // just because it is in JMdict. Default to the highest-scored reading unless
         // the sentence remainder matches another sense (e.g. "how many" + ある).
         if bestScoreByReading.count > 1 {
+            // Rendaku suffix rows (取り → どり "-taking") only apply glued to a preceding kanji
+            // (段取り). After a particle or kana (盾と弓も取ります) MeCab's unvoiced reading is right.
+            if bestScoreByReading[mecabReading] != nil,
+               !hasKanjiBefore(expression, in: sentence, at: range),
+               let voiced = bestScoreByReading.keys.first(where: { Self.isRendakuVariant($0, of: mecabReading) }),
+               top.key == voiced {
+                return mecabReading
+            }
             let remainder = sentenceRemainder(after: expression, in: sentence, at: range)
             if let quantityReading = quantitySenseReading(
                 glossariesByReading: glossariesByReading,
@@ -786,6 +794,33 @@ final class JMDictStore {
             return top.key
         }
         return mecabReading
+    }
+
+    /// True when `voiced` is `plain` with only its first kana voiced (とり → どり).
+    private static func isRendakuVariant(_ voiced: String, of plain: String) -> Bool {
+        guard voiced != plain, voiced.count == plain.count else { return false }
+        let stripped = String(voiced.decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.value != 0x3099 })
+        let plainStripped = String(plain.decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.value != 0x3099 })
+        return stripped == plainStripped && voiced.dropFirst() == plain.dropFirst()
+    }
+
+    /// Whether the character right before `expression` in the sentence is a kanji.
+    private static func hasKanjiBefore(
+        _ expression: String,
+        in sentence: String,
+        at range: Range<String.Index>?
+    ) -> Bool {
+        let start: String.Index
+        if let range, range.upperBound <= sentence.endIndex, sentence[range].hasPrefix(String(expression.prefix(1))) {
+            start = range.lowerBound
+        } else if let found = sentence.range(of: expression) {
+            start = found.lowerBound
+        } else {
+            return false
+        }
+        guard start > sentence.startIndex else { return false }
+        let previous = sentence[sentence.index(before: start)]
+        return previous.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || $0.value == 0x3005 }
     }
 
     private static func sentenceRemainder(

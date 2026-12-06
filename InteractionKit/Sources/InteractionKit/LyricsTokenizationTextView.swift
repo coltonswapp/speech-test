@@ -90,12 +90,12 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   /// tapping. Applied as tracking on the token's last character; highlight, underline
   /// and selection rects are trimmed so they do not extend into the gap. Set before
   /// `configure`.
-  public var tokenSpacing: CGFloat = 0
+  public var tokenSpacing: CGFloat = 0 { didSet { sizeCache = nil } }
 
   /// Extra points between wrapped lines when furigana is off (furigana reserves
   /// its own room above each line). Highlight and underline rects stay one line
   /// tall. Set before `configure`.
-  public var plainLineSpacing: CGFloat = 0
+  public var plainLineSpacing: CGFloat = 0 { didSet { sizeCache = nil } }
 
   public private(set) var selectedTokenIndex: Int?
 
@@ -151,10 +151,10 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   private var tokenLookupSurfaces: [String] = []
   private var applyRuby: ((NSMutableAttributedString, String, UIFont) -> Void)?
   private var fullText: String = ""
-  private var showsFurigana = false
+  private var showsFurigana = false { didSet { sizeCache = nil } }
   private var accentSubstring: String?
   private var accentColor: UIColor = .systemBlue
-  private var visibleAttributedText: NSAttributedString?
+  private var visibleAttributedText: NSAttributedString? { didSet { sizeCache = nil } }
 
   private struct FuriganaTextLayout {
     let lines: [CTLine]
@@ -175,6 +175,16 @@ public final class LyricsInsetUnderlineTextView: UITextView {
     result: (lines: [CTLine], baselines: [CGFloat], height: CGFloat)
   )?
 
+  /// Slider drag: one rounded bar per wrapped line, instead of glyphs.
+  /// Widths are fractions of the text content width.
+  private struct ScalePreview {
+    var fractions: [CGFloat]
+    var font: UIFont
+    var showsFurigana: Bool
+  }
+
+  private var scalePreview: ScalePreview?
+
   private func wrappedFuriganaLinesCached(
     for visible: NSAttributedString,
     width: CGFloat
@@ -190,8 +200,23 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   private let tap = UITapGestureRecognizer()
 
   public override var attributedText: NSAttributedString! {
-    didSet { setNeedsDisplay() }
+    didSet {
+      sizeCache = nil
+      setNeedsDisplay()
+    }
   }
+
+  public override var textContainerInset: UIEdgeInsets {
+    didSet { sizeCache = nil }
+  }
+
+  public override var font: UIFont? {
+    didSet { sizeCache = nil }
+  }
+
+  /// Last `sizeThatFits` answer. Auto Layout asks repeatedly with the same width and TextKit
+  /// plus the Core Text wrap is expensive; every input that can change the answer clears it.
+  private var sizeCache: (width: CGFloat, inset: UIEdgeInsets, result: CGSize)?
 
   public override init(frame: CGRect, textContainer: NSTextContainer?) {
     super.init(frame: frame, textContainer: textContainer)
@@ -265,6 +290,28 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   }
 
   public override func sizeThatFits(_ size: CGSize) -> CGSize {
+    if let scalePreview {
+      let width = size.width > 0 ? size.width : bounds.width
+      let inset = insets(forPreviewFont: scalePreview.font, showsFurigana: scalePreview.showsFurigana)
+      let content = previewContentHeight(
+        lineCount: scalePreview.fractions.count,
+        font: scalePreview.font,
+        showsFurigana: scalePreview.showsFurigana
+      )
+      return CGSize(width: width, height: ceil(content + inset.top + inset.bottom))
+    }
+    if size.width > 0, let sizeCache,
+       abs(sizeCache.width - size.width) <= 0.5, sizeCache.inset == textContainerInset {
+      return sizeCache.result
+    }
+    let result = computeSizeThatFits(size)
+    if size.width > 0 {
+      sizeCache = (size.width, textContainerInset, result)
+    }
+    return result
+  }
+
+  private func computeSizeThatFits(_ size: CGSize) -> CGSize {
     let fit: CGSize
     if size.width > 0 {
       fit = super.sizeThatFits(CGSize(width: size.width, height: .greatestFiniteMagnitude))
@@ -289,6 +336,94 @@ public final class LyricsInsetUnderlineTextView: UITextView {
     let width = furiganaTextWidth(forViewWidth: viewWidth)
     guard width > 0 else { return 0 }
     return wrappedFuriganaLinesCached(for: visible, width: width).height
+  }
+
+  /// Width the drag preview can pack tokens into, for `font` rather than the font currently drawn.
+  public func scalePreviewContentWidth(font: UIFont, showsFurigana: Bool) -> CGFloat {
+    let inset = insets(forPreviewFont: font, showsFurigana: showsFurigana)
+    return max(1, bounds.width - inset.left - inset.right)
+  }
+
+  /// Shows one rounded bar per line and reports `sizeThatFits` from those boxes.
+  /// `lineWidthFractions` are shares of the content width (0...1).
+  public func setScalePreview(lineWidthFractions: [CGFloat], font: UIFont, showsFurigana: Bool) {
+    let fractions = lineWidthFractions.isEmpty ? [0.55] : lineWidthFractions
+    if let scalePreview,
+       scalePreview.showsFurigana == showsFurigana,
+       abs(scalePreview.font.pointSize - font.pointSize) < 0.01,
+       scalePreview.fractions == fractions {
+      return
+    }
+    scalePreview = ScalePreview(fractions: fractions, font: font, showsFurigana: showsFurigana)
+    textContainerInset = insets(forPreviewFont: font, showsFurigana: showsFurigana)
+    invalidateIntrinsicContentSize()
+    setNeedsDisplay()
+  }
+
+  /// Drops the bars and draws the glyphs already configured on this view.
+  public func clearScalePreview() {
+    guard scalePreview != nil else { return }
+    scalePreview = nil
+    if let font = configuredFont {
+      textContainerInset = insets(forPreviewFont: font, showsFurigana: showsFurigana)
+    }
+    sizeCache = nil
+    invalidateIntrinsicContentSize()
+    setNeedsDisplay()
+  }
+
+  private var configuredFont: UIFont? {
+    let source = visibleAttributedText ?? attributedText
+    guard let source, source.length > 0 else { return font }
+    return (source.attribute(.font, at: 0, effectiveRange: nil) as? UIFont) ?? font
+  }
+
+  private func insets(forPreviewFont font: UIFont, showsFurigana: Bool) -> UIEdgeInsets {
+    let edge = textContainerEdgeOutset
+    let rubyTop = showsFurigana ? Self.rubyOverlayTopInset(for: font) : 0
+    let rubySide = showsFurigana ? Self.rubyOverlaySideInset(for: font) : 0
+    return UIEdgeInsets(
+      top: edge + rubyTop,
+      left: edge + rubySide,
+      bottom: bottomTextContainerOutset,
+      right: edge + rubySide
+    )
+  }
+
+  /// Matches `wrappingFuriganaParagraphStyle` (line box plus the ruby gap) and plain line spacing.
+  private func previewContentHeight(lineCount: Int, font: UIFont, showsFurigana: Bool) -> CGFloat {
+    let count = CGFloat(max(1, lineCount))
+    let metrics = previewLineMetrics(font: font, showsFurigana: showsFurigana)
+    return count * metrics.lineBox + (count - 1) * metrics.spacing
+  }
+
+  private func previewLineMetrics(font: UIFont, showsFurigana: Bool) -> (lineBox: CGFloat, spacing: CGFloat, barHeight: CGFloat) {
+    if showsFurigana {
+      let ruby = font.pointSize * Self.rubySizeFactor
+      let lineBox = font.lineHeight + ruby * 0.8
+      let spacing = max(8, ruby * 0.52)
+      let barHeight = min(font.lineHeight * 0.62, lineBox * 0.55)
+      return (lineBox, spacing, barHeight)
+    }
+    return (font.lineHeight, plainLineSpacing, font.lineHeight * 0.62)
+  }
+
+  private func drawScalePreview() {
+    guard let scalePreview else { return }
+    let inset = textContainerInset
+    let contentWidth = max(1, bounds.width - inset.left - inset.right)
+    let metrics = previewLineMetrics(font: scalePreview.font, showsFurigana: scalePreview.showsFurigana)
+    UIColor.tertiarySystemFill.setFill()
+    var y = inset.top
+    for fraction in scalePreview.fractions {
+      let barHeight = metrics.barHeight
+      let barY = y + max(0, (metrics.lineBox - barHeight) / 2)
+      let width = min(contentWidth, max(18, contentWidth * fraction))
+      let rect = CGRect(x: inset.left, y: barY, width: width, height: barHeight)
+      let radius = min(5, barHeight / 2)
+      UIBezierPath(roundedRect: rect, cornerRadius: radius).fill()
+      y += metrics.lineBox + metrics.spacing
+    }
   }
 
   @discardableResult
@@ -529,6 +664,8 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   /// - Parameter showsFurigana: When true, applies ruby via `applyRuby` and extra line height.
   /// - Parameter accentSubstring: Optional substring drawn in `accentColor` (e.g. a learner's fill-in choice).
   /// - Parameter preservesTokenBoundaries: When true, keep `tokens` 1:1 (skip full-sentence expand).
+  ///   Pass true for real tokenizations (CMS or tokenizer output) so a one-word line such as
+  ///   正解 stays one token; the expand is only a fallback for an untokenized sentence.
   public func configure(
     sentence: String,
     lyricFont: UIFont,
@@ -571,9 +708,9 @@ public final class LyricsInsetUnderlineTextView: UITextView {
         base: sentence,
         tokens: rawTokens
       )
-    if preservesTokenBoundaries {
-      tokenLookupSurfaces = tokens.map(\.text)
-    } else if let lookupSurfaces, lookupSurfaces.count == tokens.count {
+    // Lookup surfaces line up with the caller's tokens, so they only apply when the
+    // tokens were kept 1:1 (always true when preserving boundaries).
+    if let lookupSurfaces, lookupSurfaces.count == tokens.count {
       tokenLookupSurfaces = lookupSurfaces
     } else {
       tokenLookupSurfaces = tokens.map(\.text)
@@ -608,6 +745,9 @@ public final class LyricsInsetUnderlineTextView: UITextView {
     let styled = NSMutableAttributedString(attributedString: built)
     applyAccentHighlight(to: styled, in: sentence)
     applyVisibleAttributedText(styled)
+    // Drop the drag skeleton only once the new glyphs exist, so a layout pass
+    // in the middle of this rebuild cannot measure the old text.
+    scalePreview = nil
     invalidateIntrinsicContentSize()
     setNeedsDisplay()
   }
@@ -944,6 +1084,10 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   }
 
   public override func draw(_ rect: CGRect) {
+    if scalePreview != nil {
+      drawScalePreview()
+      return
+    }
     guard let full = attributedText, full.length > 0 else {
       super.draw(rect)
       return
@@ -1724,6 +1868,12 @@ public final class LyricsInsetUnderlineTextView: UITextView {
 
   public override func layoutSubviews() {
     super.layoutSubviews()
+    // The skeleton already has its height. Rebuilding the furigana layout here
+    // would put Core Text back on the drag path.
+    if scalePreview != nil {
+      setNeedsDisplay()
+      return
+    }
     if showsFurigana {
       _ = rebuildFuriganaLayoutIfNeeded()
     }
@@ -1735,6 +1885,7 @@ public final class LyricsInsetUnderlineTextView: UITextView {
   }
 
   @objc private func handleTap(_ g: UITapGestureRecognizer) {
+    guard scalePreview == nil else { return }
     guard g.state == .ended else { return }
     let p = g.location(in: self)
     // Same hit test as scrub. With furigana on, glyphs come from the Core Text

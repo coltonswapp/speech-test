@@ -6,6 +6,7 @@
 //
 
 import UIKit
+import RevenueCat
 
 final class UserProfileViewController: UIViewController {
 
@@ -14,6 +15,7 @@ final class UserProfileViewController: UIViewController {
         case progress
         case levels
         case library
+        case study
         case membership
         case logOut
         case hana
@@ -22,8 +24,9 @@ final class UserProfileViewController: UIViewController {
             switch self {
             case .account: return "Account"
             case .progress: return "Progress"
-            case .levels: return "Levels"
-            case .library: return "Library"
+            case .levels: return "Listening Levels"
+            case .library: return "Clips"
+            case .study: return "Flashcards"
             case .membership: return "Membership"
             case .logOut, .hana: return nil
             }
@@ -34,7 +37,9 @@ final class UserProfileViewController: UIViewController {
         case identity(title: String, subtitle: String)
         case stats(stars: Int, scenes: Int, days: Int?)
         case level(Int, completed: Int, total: Int, stars: Int)
+        case feedLevel(Int?)
         case savedClips(count: Int)
+        case newCardsPerDay(Int)
         case plan(isPro: Bool)
         case logOut
         case hana
@@ -71,6 +76,12 @@ final class UserProfileViewController: UIViewController {
             self,
             selector: #selector(authUserDidChange),
             name: AuthService.userDidChangeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(membershipDidChange),
+            name: ProMembership.didChangeNotification,
             object: nil
         )
     }
@@ -188,6 +199,15 @@ final class UserProfileViewController: UIViewController {
             cell.accessories = []
             cell.backgroundConfiguration = UIBackgroundConfiguration.listGroupedCell()
 
+        case .feedLevel(let level):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Clip Level",
+                subtitle: nil,
+                symbolName: "chart.bar",
+                accessories: [.label(text: ClipFeedLevel.title(for: level)), .disclosureIndicator()]
+            )
+
         case .savedClips(let count):
             SettingsMenuStyle.apply(
                 to: cell,
@@ -197,13 +217,22 @@ final class UserProfileViewController: UIViewController {
                 accessories: [.label(text: "\(count)"), .disclosureIndicator()]
             )
 
+        case .newCardsPerDay(let count):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "New Cards per Day",
+                subtitle: nil,
+                symbolName: "rectangle.stack.badge.plus",
+                accessories: [.label(text: "\(count)"), .disclosureIndicator()]
+            )
+
         case .plan(let isPro):
             SettingsMenuStyle.apply(
                 to: cell,
                 title: "Plan",
-                subtitle: isPro ? nil : "Pro is coming soon",
+                subtitle: Self.canManageSubscription ? "Manage subscription" : (isPro ? nil : "Upgrade or restore"),
                 symbolName: "crown",
-                accessories: [.label(text: isPro ? "Pro" : "Free")]
+                accessories: [.label(text: isPro ? "Pro" : "Free"), .disclosureIndicator()]
             )
 
         case .logOut:
@@ -236,8 +265,7 @@ final class UserProfileViewController: UIViewController {
         let savedClips = SavedClipStore.shared
         var sections: [Section] = [.account, .progress]
         if !levels.isEmpty { sections.append(.levels) }
-        if savedClips.isAvailable { sections.append(.library) }
-        sections += [.membership, .logOut, .hana]
+        sections += [.library, .study, .membership, .logOut, .hana]
         snapshot.appendSections(sections)
         snapshot.appendItems([.identity(title: account.title, subtitle: account.subtitle)], toSection: .account)
 
@@ -254,9 +282,11 @@ final class UserProfileViewController: UIViewController {
         if !levels.isEmpty {
             snapshot.appendItems(levels, toSection: .levels)
         }
+        snapshot.appendItems([.feedLevel(ClipFeedLevel.level)], toSection: .library)
         if savedClips.isAvailable {
             snapshot.appendItems([.savedClips(count: savedClips.count)], toSection: .library)
         }
+        snapshot.appendItems([.newCardsPerDay(VocabReviewSettings.newCardsPerDay)], toSection: .study)
         snapshot.appendItems([.plan(isPro: ProMembership.isPro)], toSection: .membership)
         snapshot.appendItems([.logOut], toSection: .logOut)
         snapshot.appendItems([.hana], toSection: .hana)
@@ -303,6 +333,91 @@ final class UserProfileViewController: UIViewController {
         applySnapshot()
     }
 
+    @objc private func membershipDidChange() {
+        // The plan row's identity doesn't change with its subtitle, so reconfigure it as well.
+        guard dataSource != nil else { return }
+        applySnapshot()
+        var snapshot = dataSource.snapshot()
+        snapshot.reconfigureItems(snapshot.itemIdentifiers(inSection: .membership))
+        dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    // MARK: - Subscription
+
+    /// Apple's manage-subscriptions sheet (change plan, cancel) for anyone who has had Pro.
+    private static var canManageSubscription: Bool {
+        SubscriptionService.isConfigured && ProMembership.state != .none
+    }
+
+    /// Upgrade (no current plan), Manage (anyone who has had one), and Restore.
+    private func showPlanOptions(sourceView: UIView?) {
+        let sheet = UIAlertController(title: "Plan", message: nil, preferredStyle: .actionSheet)
+        if !ProMembership.isEntitled {
+            sheet.addAction(UIAlertAction(title: "Upgrade to Pro", style: .default) { [weak self] _ in
+                guard let self else { return }
+                ProGate.presentUpgrade(from: self, placement: .profile)
+            })
+        }
+        if Self.canManageSubscription {
+            sheet.addAction(UIAlertAction(title: "Manage Subscription", style: .default) { [weak self] _ in
+                self?.showManageSubscriptions()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Restore Purchases", style: .default) { [weak self] _ in
+            self?.restorePurchases()
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func restorePurchases() {
+        Task {
+            let title: String
+            var message: String?
+            do {
+                let restored = try await PaywallProviders.live().restorePurchases()
+                Analytics.track(.restoreCompleted, ["result": restored ? "restored" : "nothing", "source": "profile"])
+                // RevenueCat's restore updates `ProMembership`, which refreshes the plan row.
+                if restored {
+                    title = "Purchases restored"
+                } else {
+                    title = "Nothing to restore"
+                    message = "No active subscription was found for this Apple ID."
+                }
+            } catch {
+                Analytics.track(.restoreCompleted, ["result": "failed", "source": "profile"])
+                title = "Restore failed"
+                message = error.localizedDescription
+            }
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+        }
+    }
+
+    private func showManageSubscriptions() {
+        guard Self.canManageSubscription else { return }
+        Task {
+            do {
+                try await Purchases.shared.showManageSubscriptions()
+            } catch {
+                let alert = UIAlertController(
+                    title: "Couldn't open subscriptions",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                present(alert, animated: true)
+            }
+            // Picks up a cancel or plan change made in the sheet.
+            await SubscriptionService.refresh()
+        }
+    }
+
     @objc private func authUserDidChange() {
         if AuthService.shared.account.isSignedIn {
             applySnapshot()
@@ -316,7 +431,52 @@ final class UserProfileViewController: UIViewController {
         navigationController?.popViewController(animated: true)
     }
 
-    // MARK: - Log out
+    // MARK: - Settings
+
+    private func chooseFeedLevel(sourceView: UIView?) {
+        let current = ClipFeedLevel.level
+        let sheet = UIAlertController(
+            title: "Clip Level",
+            message: "Your clip feed shows clips at this level first. Once you’ve watched them all, it moves on to the next level up.",
+            preferredStyle: .actionSheet
+        )
+        let choices: [Int?] = ClipFeedLevel.options + [nil]
+        for option in choices {
+            let name = ClipFeedLevel.title(for: option)
+            sheet.addAction(UIAlertAction(title: option == current ? "\(name) ✓" : name, style: .default) { [weak self] _ in
+                ClipFeedLevel.setLevel(option, reason: "profile")
+                self?.applySnapshot()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func chooseNewCardsPerDay(sourceView: UIView?) {
+        let current = VocabReviewSettings.newCardsPerDay
+        let sheet = UIAlertController(
+            title: "New Cards per Day",
+            message: "How many saved words enter review each day. Due reviews always come first.",
+            preferredStyle: .actionSheet
+        )
+        for option in VocabReviewSettings.newCardsPerDayOptions {
+            let title = option == current ? "\(option) ✓" : "\(option)"
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                VocabReviewSettings.newCardsPerDay = option
+                self?.applySnapshot()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
+    }
 
     private func confirmLogOut() {
         let alert = UIAlertController(
@@ -346,7 +506,7 @@ final class UserProfileViewController: UIViewController {
 extension UserProfileViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .logOut, .savedClips: true
+        case .logOut, .savedClips, .newCardsPerDay, .feedLevel, .plan: true
         default: false
         }
     }
@@ -356,6 +516,12 @@ extension UserProfileViewController: UICollectionViewDelegate {
         switch dataSource.itemIdentifier(for: indexPath) {
         case .logOut:
             confirmLogOut()
+        case .newCardsPerDay:
+            chooseNewCardsPerDay(sourceView: collectionView.cellForItem(at: indexPath))
+        case .feedLevel:
+            chooseFeedLevel(sourceView: collectionView.cellForItem(at: indexPath))
+        case .plan:
+            showPlanOptions(sourceView: collectionView.cellForItem(at: indexPath))
         case .savedClips:
             navigationController?.pushViewController(
                 ClipQueryListViewController(query: .saved),

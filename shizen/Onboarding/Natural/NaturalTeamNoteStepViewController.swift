@@ -42,16 +42,16 @@ struct NaturalTeamNoteCopy {
         paragraphs: [
             "Hey — thanks for giving Shizen a try.",
             "We're a tiny team building the Japanese app we always wanted: real conversations, natural voices, and lessons that actually stick.",
-            "Shizen has no ads and never sells your data. Subscriptions are how we keep the lights on and keep making new dialogues every week.",
+            "Subscriptions are how we keep the lights on and keep making new dialogues every week.",
             "If Shizen helps you, we'd be grateful for your support.",
         ],
         hanaIntro: "Our team has something they want to share with you…",
         teamName: "The Shizen team",
         teamLines: [
             "We're a tiny team building the Japanese app we always wanted: real conversations, natural voices, and lessons that actually stick.",
-            "Shizen has no ads and never sells your data.",
             "Subscriptions are how we keep the lights on and keep making new dialogues every week.",
             "If Shizen helps you, we'd be so grateful for your support.",
+            "Not sure yet? At least start the free trial and give Shizen a real chance.",
         ],
         signature: "— Colton & the Shizen team",
         supportNote: "Questions or ideas? Reach out to support any time. We read every message.",
@@ -192,7 +192,7 @@ final class NaturalTeamNoteHanaStepViewController: NaturalStepViewController {
             guard let self else { return }
             chat.play([.tutorText(self.note.hanaIntro)]) { [weak self] in
                 // A beat to let "something to share" land before the team speaks.
-                self?.timeline.after(0.9) { [weak self] in
+                self?.timeline.after(1.2) { [weak self] in
                     guard let self else { return }
                     chat.appendCustom(Self.teamHeader(self.note.teamName))
                     self.playTeamLines(self.note.teamLines[...])
@@ -207,7 +207,7 @@ final class NaturalTeamNoteHanaStepViewController: NaturalStepViewController {
             timeline.after(0.5) { [weak self] in self?.signOff() }
             return
         }
-        let pause = min(1.5, 0.5 + Double(line.count) * 0.01)
+        let pause = min(1.9, 0.9 + Double(line.count) * 0.01)
         timeline.after(pause) { [weak self] in
             guard let self, let chat = self.chat else { return }
             chat.appendCustom(Self.teamRow(line))

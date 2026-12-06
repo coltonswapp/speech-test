@@ -28,6 +28,10 @@ final class ClipListViewController: UITableViewController {
 
     private static let learnerLevelKey = "debug.clips.learnerLevel"
 
+    /// Set before the view loads to use this list as a picker (e.g. Clip Replay):
+    /// a row calls this instead of opening the player, and Play All is hidden.
+    var onSelectClip: ((ClipSummary) -> Void)?
+
     init() {
         super.init(style: .insetGrouped)
         title = "Clips"
@@ -71,7 +75,7 @@ final class ClipListViewController: UITableViewController {
             primaryAction: UIAction { [weak self] _ in self?.openFeed() }
         )
         feedItem.accessibilityLabel = "Open feed"
-        navigationItem.rightBarButtonItems = [levelItem, feedItem]
+        navigationItem.rightBarButtonItems = onSelectClip == nil ? [levelItem, feedItem] : [levelItem]
     }
 
     /// The feed-eligible clips (same level filter) as a swipeable feed.
@@ -114,7 +118,7 @@ final class ClipListViewController: UITableViewController {
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == Self.playAllSection ? (clips.isEmpty ? 0 : 1) : clips.count
+        section == Self.playAllSection ? (clips.isEmpty || onSelectClip != nil ? 0 : 1) : clips.count
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -173,6 +177,10 @@ final class ClipListViewController: UITableViewController {
             return
         }
         let clip = clips[indexPath.row]
+        if let onSelectClip {
+            onSelectClip(clip)
+            return
+        }
         let player = ClipPlayerViewController(clipID: clip.clipID, preview: clip)
         player.analyticsSource = ClipAnalytics.list
         navigationController?.pushViewController(player, animated: true)

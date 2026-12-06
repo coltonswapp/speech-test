@@ -450,14 +450,17 @@ extension ContentCMSClient {
     /// next page; nil means this was the last one. Filters as `fetchClipList`.
     /// `shuffleSeed`: a stable shuffled order instead of newest first (same seed,
     /// same order, so paging works). Servers that predate it ignore it.
+    /// `jlptLevel`: only clips rated exactly that level.
     static func fetchClipPage(
         learnerLevel: Int?,
+        jlptLevel: Int? = nil,
         feedOnly: Bool,
         shuffleSeed: String? = nil,
         limit: Int,
         cursor: String?
     ) async throws -> (clips: [ClipSummary], nextCursor: String?) {
         var query = learnerLevel.map { [URLQueryItem(name: "level", value: String($0))] } ?? []
+        if let jlptLevel { query.append(URLQueryItem(name: "jlpt", value: String(jlptLevel))) }
         if feedOnly { query.append(URLQueryItem(name: "feed", value: "1")) }
         if let shuffleSeed { query.append(URLQueryItem(name: "seed", value: shuffleSeed)) }
         query.append(URLQueryItem(name: "limit", value: String(limit)))

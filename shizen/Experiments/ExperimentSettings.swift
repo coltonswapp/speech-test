@@ -190,6 +190,8 @@ enum ExperimentSettings {
     private static let dialogueContentShowsStageLinesKey = "ExperimentDialogueContentShowsStageLines"
     private static let dialogueContentDelaysStageLinesKey = "ExperimentDialogueContentDelaysStageLines"
     private static let dialogueStageLinePauseKey = "ExperimentDialogueStageLinePause"
+    private static let debugUnlockAllLessonsKey = "ExperimentDebugUnlockAllLessons"
+    private static let dialogueShowsEnglishKey = "ExperimentDialogueShowsEnglish"
     private static let dialogueShowsTokenSyncKey = "ExperimentDialogueShowsTokenSync"
     private static let dialogueClipStyleTranscriptKey = "ExperimentDialogueClipStyleTranscript"
     private static let dialogueTokenSyncHighlightStyleKey = "ExperimentDialogueTokenSyncHighlightStyle"
@@ -201,6 +203,7 @@ enum ExperimentSettings {
     private static let spanHighlightFillColorKey = "ExperimentSpanHighlightFillColor"
     private static let spanHighlightBandColorKey = "ExperimentSpanHighlightBandColor"
     private static let spanHighlightDarkTextKey = "ExperimentSpanHighlightDarkText"
+    private static let clipTranscriptScaleKey = "ExperimentClipTranscriptScale"
     private static let spanHighlightBandHeightKey = "ExperimentSpanHighlightBandHeight"
     private static let kanjiDecompositionFormatKey = "ExperimentKanjiDecompositionFormat"
     private static let slideHeroStyleKey = "ExperimentSlideHeroStyle"
@@ -350,6 +353,25 @@ enum ExperimentSettings {
     static var dialogueClipStyleTranscript: Bool {
         get { UserDefaults.standard.bool(forKey: dialogueClipStyleTranscriptKey) }
         set { UserDefaults.standard.set(newValue, forKey: dialogueClipStyleTranscriptKey) }
+    }
+
+    /// Debug builds only: treat every lesson and scene as unlocked.
+    static var debugUnlockAllLessons: Bool {
+        get {
+            #if DEBUG
+            return UserDefaults.standard.bool(forKey: debugUnlockAllLessonsKey)
+            #else
+            return false
+            #endif
+        }
+        set { UserDefaults.standard.set(newValue, forKey: debugUnlockAllLessonsKey) }
+    }
+
+    /// Dialogue shows English under each Japanese bubble. Off by default: English is
+    /// a left-swipe away instead.
+    static var dialogueShowsEnglish: Bool {
+        get { UserDefaults.standard.bool(forKey: dialogueShowsEnglishKey) }
+        set { UserDefaults.standard.set(newValue, forKey: dialogueShowsEnglishKey) }
     }
 
     /// Full glyph-box highlight vs a small baseline marker.
@@ -516,6 +538,25 @@ enum ExperimentSettings {
     }
 
     /// Dark glyphs on a light fill. Otherwise the selection text is white.
+    static let clipTranscriptScaleRange: ClosedRange<CGFloat> = 0.75...2.0
+
+    /// Debug, iPad only: scales the clip player's transcript text (Feed → ••• → Experiments). Release builds always use 1.
+    static var clipTranscriptScale: CGFloat {
+        get {
+            #if DEBUG
+            guard UserDefaults.standard.object(forKey: clipTranscriptScaleKey) != nil else { return 1 }
+            let stored = CGFloat(UserDefaults.standard.double(forKey: clipTranscriptScaleKey))
+            return min(clipTranscriptScaleRange.upperBound, max(clipTranscriptScaleRange.lowerBound, stored))
+            #else
+            return 1
+            #endif
+        }
+        set {
+            let clamped = min(clipTranscriptScaleRange.upperBound, max(clipTranscriptScaleRange.lowerBound, newValue))
+            UserDefaults.standard.set(Double(clamped), forKey: clipTranscriptScaleKey)
+        }
+    }
+
     static var spanHighlightUsesDarkText: Bool {
         get { UserDefaults.standard.bool(forKey: spanHighlightDarkTextKey) }
         set { UserDefaults.standard.set(newValue, forKey: spanHighlightDarkTextKey) }

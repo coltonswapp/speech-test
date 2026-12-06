@@ -228,6 +228,7 @@ final class AuthService: NSObject {
             } else {
                 Analytics.reset()
             }
+            SubscriptionService.userDidChange(next)
             NotificationCenter.default.post(name: Self.userDidChangeNotification, object: self)
         }
         Task { await UserProfileStore.shared.flushSavedBufferIfNeeded() }

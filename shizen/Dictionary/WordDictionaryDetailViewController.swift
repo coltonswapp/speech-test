@@ -22,6 +22,8 @@ final class WordDictionaryDetailViewController: UIViewController {
     private let scrollView = UIScrollView()
     private let detailView = WordDictionaryDetailView()
     private var detailTopConstraint: NSLayoutConstraint?
+    /// Runs once as the presented sheet commits to dismissing (swipe down or programmatic).
+    var onDismiss: (() -> Void)?
 
     /// Leading/trailing content inset, and the pre-existing top pad.
     private static let contentInset: CGFloat = 20
@@ -69,6 +71,38 @@ final class WordDictionaryDetailViewController: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Fires `onDismiss` as the sheet starts leaving rather than after it's gone. A swipe-down
+    /// waits until the finger lifts and only fires if the dismissal commits; a programmatic or
+    /// dimming-tap dismissal fires right away.
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        guard isDismissingSheet, onDismiss != nil else { return }
+        if let coordinator = transitionCoordinator, coordinator.isInteractive {
+            coordinator.notifyWhenInteractionChanges { [weak self] context in
+                guard !context.isCancelled else { return }
+                self?.fireOnDismiss()
+            }
+        } else {
+            fireOnDismiss()
+        }
+    }
+
+    /// Safety net in case the transition path above didn't fire.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isDismissingSheet { fireOnDismiss() }
+    }
+
+    private var isDismissingSheet: Bool {
+        isBeingDismissed || navigationController?.isBeingDismissed == true
+    }
+
+    private func fireOnDismiss() {
+        guard let onDismiss else { return }
+        self.onDismiss = nil
+        onDismiss()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -251,11 +285,15 @@ enum WordDictionaryDetailSheetPresenter {
         ranksSenses: Bool = false,
         floating: FloatingSheetStyle? = nil,
         analyticsSource: String? = nil,
+        onDismiss: (() -> Void)? = nil,
         from viewController: UIViewController,
         animated: Bool = true
     ) {
         let trimmed = surface.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else {
+            onDismiss?()
+            return
+        }
         Analytics.track(.wordDetailOpened, Self.wordDetailProperties(sentence: sentence, source: analyticsSource))
 
         DefinitionCalloutPresenter.shared.dismiss(animated: true)
@@ -270,6 +308,7 @@ enum WordDictionaryDetailSheetPresenter {
             keepsTappedFormAsHeadword: keepsTappedFormAsHeadword,
             ranksSenses: ranksSenses
         )
+        sheet.onDismiss = onDismiss
         // iPad: a narrow, undimmed sheet pinned to a bottom corner (`presentFloatingSheet`).
         if let floating, viewController.traitCollection.horizontalSizeClass == .regular {
             viewController.presentFloatingSheet(sheet, style: floating, animated: animated)

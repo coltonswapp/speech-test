@@ -417,11 +417,14 @@ class TutorReadyStepViewController: TutorStepViewController {
     var readyBadgeEnglish: String { "Let's begin!" }
     var readyCapsules: [String] { [] }
     var readyFarewell: TutorLine { TutorLine("またね！", "See you soon!") }
+    /// Hana's lines before the farewell, one bubble each, in order. None by default.
+    var readyLeadLines: [TutorLine] { [] }
     var readyCTA: String { "Start speaking" }
 
     private var badge: EncouragementBadgeView?
     private var capsules: [UIView] = []
-    private var farewell: UIView?
+    /// Hana's lines, then the farewell, as they slide in.
+    private var hanaRows: [UIView] = []
 
     override func buildStage() {
         setupOnboarding(title: "You're ready, \(session.displayName).", subtitle: readySubtitle)
@@ -439,17 +442,25 @@ class TutorReadyStepViewController: TutorStepViewController {
         capsuleStack.spacing = 10
         capsuleStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let farewell = TutorChatView.tutorRow(
-            content: TutorChatView.japaneseColumn(
-                readyFarewell,
-                side: .leading,
-                onBreakdown: breakdownAction(for: readyFarewell)
-            ),
-            avatar: session.showsMascot ? .mascot : .emoji
-        )
+        // One avatar for the group, on the last line (the farewell), like a chat.
+        let lines = readyLeadLines + [readyFarewell]
+        hanaRows = lines.enumerated().map { index, line in
+            let isLast = index == lines.count - 1
+            let row = TutorChatView.tutorRow(
+                content: TutorChatView.japaneseColumn(
+                    line,
+                    side: .leading,
+                    onBreakdown: breakdownAction(for: line)
+                ),
+                avatar: isLast ? (session.showsMascot ? .mascot : .emoji) : (session.showsMascot ? .gutter : .emoji)
+            )
+            row.alpha = 0
+            return row
+        }
+        let farewell = UIStackView(arrangedSubviews: hanaRows)
+        farewell.axis = .vertical
+        farewell.spacing = 10
         farewell.translatesAutoresizingMaskIntoConstraints = false
-        farewell.alpha = 0
-        self.farewell = farewell
 
         // The badge is Japanese too, so it swipes open like any line.
         let badgeHost: UIView = breakdownAction(for: TutorLine(readyBadge, readyBadgeEnglish))
@@ -476,12 +487,15 @@ class TutorReadyStepViewController: TutorStepViewController {
             self?.popBadge()
         }
         slideIn(capsules, stagger: 0.08, initialDelay: 0.55)
-        timeline.after(1.0) { [weak self] in
-            guard let self, let farewell = self.farewell else { return }
-            self.slideIn([farewell])
-            HapticsHelper.superLightHaptic()
+        // Hana's lines one at a time, a beat apart.
+        let rowGap = 0.9
+        for (index, row) in hanaRows.enumerated() {
+            timeline.after(1.0 + rowGap * Double(index)) { [weak self] in
+                self?.slideIn([row])
+                HapticsHelper.superLightHaptic()
+            }
         }
-        timeline.after(1.5) { [weak self] in
+        timeline.after(1.5 + rowGap * Double(max(0, hanaRows.count - 1))) { [weak self] in
             guard let self else { return }
             self.revealCTA(self.readyCTA)
         }

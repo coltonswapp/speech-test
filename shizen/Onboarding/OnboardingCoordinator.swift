@@ -191,6 +191,9 @@ final class OnboardingCoordinator: NSObject {
         OnboardingStore.save(userInfo)
         OnboardingStore.markCompletedForCurrentUser()
         Task { await UserProfileStore.shared.flushSavedBufferIfNeeded() }
+        if let session = tutorSession {
+            ClipFeedLevel.setLevel(ClipFeedLevel.level(for: session.level), reason: "onboarding")
+        }
         reportCompletion()
         authenticationDelegate?.signUpComplete()
     }
@@ -202,10 +205,15 @@ final class OnboardingCoordinator: NSObject {
         Analytics.onboardingCompleted(flow: flow.analyticsName)
     }
 
+    /// The Hana flows' answers; nil for the config flows.
+    private var tutorSession: TutorOnboardingSession? {
+        steps.compactMap { ($0 as? TutorStepViewController)?.session }.first
+    }
+
     /// Onboarding answers as person properties: the Hana flows' session, else the config flows' `userInfo`.
     private func onboardingPersonProperties() -> [String: Any] {
         var properties: [String: Any] = ["onboarding_flow": flow.analyticsName]
-        if let session = steps.compactMap({ ($0 as? TutorStepViewController)?.session }).first {
+        if let session = tutorSession {
             let level: String = switch session.level {
             case .brandNew: "brand_new"
             case .kana: "kana"

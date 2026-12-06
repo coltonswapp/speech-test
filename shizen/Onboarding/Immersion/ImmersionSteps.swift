@@ -8,6 +8,7 @@
 //  Hana's Japanese lines need native-speaker review before they ship, like all content.
 //
 
+import InteractionKit
 import NNKit
 import UIKit
 
@@ -108,7 +109,7 @@ final class ImmersionWhyStepViewController: ImmersionStepViewController {
         timeline.after(0.9) { [weak self] in
             self?.chat?.play([
                 .tutorText("That's what Shizen is for. Lots of real Japanese, a little every day."),
-                .tutorText("We do it two ways. Let me show you."),
+                .tutorText("We use two methods. Let me show you."),
             ]) { [weak self] in
                 self?.revealCTA("Show me")
             }
@@ -186,132 +187,69 @@ final class ImmersionFactCard: UIView {
     }
 }
 
-// MARK: - Two ways · Story lessons
+// MARK: - Two methods · Story lessons
 
-/// Way 1: their real first lesson as swipeable scene cards, and what every lesson has.
+/// Method 1: two real lesson scenes at their level, picked at random, swiped sideways. Each is
+/// the app's own lesson player (`ImmersionLessonPreviewViewController`): the scene's image over
+/// its transcript, with the play bar. The scene at rest plays. Hana gives directions along the
+/// bottom, as on the clips screen; her Next button shows after a swipe or a short listen.
+///
+/// Also starts loading the clips screen (`ImmersionClipPreloader`) so its first clip is ready.
 final class ImmersionLessonsStepViewController: ImmersionStepViewController {
 
-    private static let features = [
-        ("headphones", "Audio conversations, written for your level"),
-        ("sparkles", "Highlights on the phrases that matter"),
-        ("checkmark.circle", "Quick quizzes to check you caught it"),
-    ]
+    /// Seconds before Next shows without a swipe.
+    private static let ctaDelay: TimeInterval = 8
 
-    private var featureRows: [UIView] = []
-    private var header: UIView?
-    private var carousel: UIView?
-
-    override func buildStage() {
-        setupOnboarding(title: "Way 1 · Story lessons", subtitle: "Hand-crafted audio, made for listening.")
-
-        let lesson = immersion.firstLesson
-        let eyebrow = UILabel()
-        eyebrow.text = "YOUR FIRST LESSON"
-        eyebrow.font = .systemFont(ofSize: 12, weight: .bold)
-        eyebrow.textColor = .secondaryLabel
-        let title = UILabel()
-        title.text = lesson.title
-        title.font = .systemFont(ofSize: 22, weight: .bold)
-        let header = UIStackView(arrangedSubviews: [eyebrow, title])
-        header.axis = .vertical
-        header.alignment = .center
-        header.spacing = 2
-        self.header = header
-
-        // Only a handful of thumbnails exist yet; shuffle so neighbors don't repeat.
-        var thumbnails = ListenFirstContent.sceneThumbnails.shuffled()
-        let scenes = lesson.scenes.enumerated().map { index, scene in
-            if thumbnails.isEmpty { thumbnails = ListenFirstContent.sceneThumbnails.shuffled() }
-            return ListenFirstSceneCarousel.Scene(label: "Scene \(index + 1)", title: scene, thumbnail: thumbnails.removeLast())
-        }
-        let carousel = ListenFirstSceneCarousel(scenes: scenes)
-        carousel.onFocusChanged = { _ in HapticsHelper.superLightHaptic() }
-        self.carousel = carousel
-
-        featureRows = Self.features.map { Self.featureRow(symbol: $0.0, text: $0.1) }
-        let features = UIStackView(arrangedSubviews: featureRows)
-        features.axis = .vertical
-        features.spacing = 14
-
-        for subview in [header, carousel, features] as [UIView] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            subview.alpha = 0
-            stage.addSubview(subview)
-        }
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: stage.topAnchor, constant: 12),
-            header.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 24),
-            header.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -24),
-
-            carousel.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
-            carousel.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-            carousel.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-            carousel.heightAnchor.constraint(equalToConstant: ListenFirstSceneCarousel.height),
-
-            features.topAnchor.constraint(equalTo: carousel.bottomAnchor, constant: 20),
-            features.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 36),
-            features.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -36),
-            features.bottomAnchor.constraint(lessThanOrEqualTo: stage.bottomAnchor),
-        ])
-        features.alpha = 1
-        featureRows.forEach { $0.alpha = 0 }
-    }
-
-    override func play() {
-        guard let header, let carousel else { return }
-        slideIn([header, carousel], stagger: 0.1, initialDelay: 0.15)
-        HapticsHelper.lightHaptic()
-        timeline.after(0.7) { [weak self] in
-            guard let self else { return }
-            self.slideIn(self.featureRows, stagger: 0.12)
-            self.timeline.after(0.6) { [weak self] in self?.revealCTA("Next") }
-        }
-    }
-
-    private static func featureRow(symbol: String, text: String) -> UIView {
-        let icon = UIImageView(image: UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-        ))
-        icon.tintColor = .label
-        icon.contentMode = .center
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 26).isActive = true
-
-        let label = UILabel()
-        label.text = text
-        label.font = .systemFont(ofSize: 16, weight: .medium)
-        label.textColor = .label
-        label.numberOfLines = 0
-
-        let row = UIStackView(arrangedSubviews: [icon, label])
-        row.spacing = 14
-        row.alignment = .center
-        return row
-    }
-}
-
-// MARK: - Two ways · Real clips
-
-/// Way 2: real clips at their level, in the actual clip feed. Tap words, open a line's
-/// breakdown (as a sheet here), swipe for the next. The CTA shows after a swipe or a
-/// short watch, whichever comes first.
-final class ImmersionClipsStepViewController: ImmersionStepViewController {
-
-    /// Seconds on the first clip before the CTA shows without a swipe.
-    private static let ctaDelay: TimeInterval = 12
-
-    private var feed: ClipFeedViewController?
+    private var scenes: [ImmersionContent.PreviewScene] = []
+    private var players: [ImmersionLessonPreviewViewController] = []
+    private var pager: ImmersionPagerView?
+    private var currentPage = 0
+    /// A swipe paused the scene at rest; play again wherever it settles.
+    private var pausedForSwipe = false
+    private var guide: ImmersionHanaGuideView?
     private let spinner = UIActivityIndicatorView(style: .large)
     private let statusLabel = UILabel()
     private var loadTask: Task<Void, Never>?
+    private var isRevealed = false
     private var hasRevealedCTA = false
+    private var hasPlayedIn = false
+    private var hasSwiped = false
+
+    private var currentPlayer: ImmersionLessonPreviewViewController? {
+        players.indices.contains(currentPage) ? players[currentPage] : nil
+    }
+
+    private var isOnScreen: Bool { view.window != nil && presentedViewController == nil }
+
+    /// The stage runs down to the safe area: the CTA stays hidden for good on this screen.
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        ctaButton?.isHidden = true
+        let ctaPins = view.constraints.filter { constraint in
+            constraint.firstItem === stage && constraint.firstAttribute == .bottom
+        }
+        NSLayoutConstraint.deactivate(ctaPins)
+        stage.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8).isActive = true
+    }
 
     override func buildStage() {
-        setupOnboarding(title: "Way 2 · Real clips", subtitle: "Tap a word for its meaning, or open a line's breakdown. Swipe up for more.")
-        removeFeed()
+        setupOnboarding(title: "Method 1 · Story lessons", subtitle: "Hand-crafted audio, made for listening.")
+        removePlayers()
         loadTask?.cancel()
+        isRevealed = false
         hasRevealedCTA = false
+        hasPlayedIn = false
+        hasSwiped = false
+
+        let guide = ImmersionHanaGuideView()
+        guide.onNext = { [weak self] in self?.ctaTapped() }
+        stage.addSubview(guide)
+        NSLayoutConstraint.activate([
+            guide.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            guide.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            guide.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+        ])
+        self.guide = guide
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -332,86 +270,413 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         spinner.startAnimating()
 
         let level = immersion.jlptLevel
+        // The clips screen is next: get its clips and first player loading now.
+        immersion.clipPreloader.start(level: level)
         loadTask = Task { [weak self] in
-            let clips = await ImmersionContent.tasteClips(level: level)
+            let scenes = await ImmersionContent.previewScenes(level: level)
             guard !Task.isCancelled, let self else { return }
             self.spinner.stopAnimating()
-            if clips.isEmpty {
-                self.statusLabel.text = "Couldn't load clips right now. You'll find them in the app."
+            if scenes.isEmpty {
+                self.statusLabel.text = "Couldn't load lessons right now."
+                self.guide?.say("No worries, they'll be waiting for you in the app.")
                 self.showCTA()
             } else {
-                self.installFeed(clips)
+                self.installScenes(scenes)
             }
         }
     }
 
     override func play() {
+        hasPlayedIn = true
+        reveal()
         timeline.after(Self.ctaDelay) { [weak self] in self?.showCTA() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        feed?.setActive(true)
+        // Back from a word's sheet or a later step: pick up again once revealed.
+        if isRevealed { currentPlayer?.playFromHost() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        feed?.setActive(false)
+        players.forEach { $0.pauseFromHost() }
     }
 
-    /// Taps inside the feed are for the feed (words, transport), never tap-to-skip.
+    /// Swipes and taps on a scene or a definition are theirs, never tap-to-skip.
     override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if let feedView = feed?.view, let touched = touch.view, touched.isDescendant(of: feedView) {
+        if let pager, let touched = touch.view, touched.isDescendant(of: pager) { return false }
+        if DefinitionCalloutPresenter.shared.isShowingCallout(at: touch.location(in: view), in: view) {
             return false
         }
         return super.gestureRecognizer(gestureRecognizer, shouldReceive: touch)
     }
 
-    private func installFeed(_ clips: [ClipSummary]) {
-        let feed = ClipFeedViewController(clips: clips)
-        feed.analyticsSource = ClipAnalytics.onboarding
-        feed.allowsExploring = false
-        // Onboarding's navigation stack isn't the feed's: a pushed breakdown would land in the flow.
-        feed.presentsBreakdownAsSheet = true
-        // Fires on swipes only, not the opening clip.
-        feed.onClipChanged = { [weak self] in self?.showCTA() }
-        self.feed = feed
-        addChild(feed)
-        feed.view.translatesAutoresizingMaskIntoConstraints = false
-        feed.view.alpha = 0
-        stage.addSubview(feed.view)
+    override func ctaTapped() {
+        players.forEach { $0.pauseFromHost() }
+        super.ctaTapped()
+    }
+
+    // MARK: Layout
+
+    /// The pager (dots on top) down to just above Hana at her shortest. Lesson audio is a
+    /// small file, so every scene's player is made up front.
+    private func installScenes(_ scenes: [ImmersionContent.PreviewScene]) {
+        self.scenes = scenes
+        currentPage = 0
+
+        let pager = ImmersionPagerView(pageCount: scenes.count)
+        pager.onFocusChanged = { [weak self] _ in
+            // Mid-swipe, the next scene took the center: stop the one leaving.
+            guard let self else { return }
+            self.currentPlayer?.pauseFromHost()
+            self.pausedForSwipe = true
+        }
+        pager.onSettled = { [weak self] page in self?.settle(on: page) }
+        stage.addSubview(pager)
+        if let guide { stage.bringSubviewToFront(guide) }
         NSLayoutConstraint.activate([
-            feed.view.topAnchor.constraint(equalTo: stage.topAnchor),
-            feed.view.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-            feed.view.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
-            feed.view.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+            pager.topAnchor.constraint(equalTo: stage.topAnchor),
+            pager.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            pager.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            pager.bottomAnchor.constraint(
+                equalTo: stage.bottomAnchor,
+                constant: -(ImmersionHanaGuideView.minimumHeight + 8)
+            ),
         ])
-        feed.didMove(toParent: self)
-        // Off screen (moved on already): don't start audio behind the next step.
-        feed.setActive(view.window != nil && presentedViewController == nil)
-        UIView.animate(withDuration: AnimationDefaults.standardDuration) {
-            feed.view.alpha = 1
+        self.pager = pager
+
+        players = scenes.enumerated().map { index, scene in
+            let player = ImmersionLessonPreviewViewController(scene: scene)
+            pager.host(player, at: index, in: self)
+            return player
+        }
+
+        pager.alpha = 0
+        // Loaded after the step played in: slide in now. Before: `play()` does it.
+        if hasPlayedIn { reveal() }
+    }
+
+    private func reveal() {
+        guard !isRevealed, let pager else { return }
+        isRevealed = true
+        slideIn([pager], initialDelay: 0.1)
+        HapticsHelper.lightHaptic()
+        currentPlayer?.playFromHost()
+        timeline.after(0.7) { [weak self] in
+            guard let self else { return }
+            self.guide?.say("Every lesson is a story told in short scenes.")
+            self.timeline.after(3.2) { [weak self] in
+                guard let self, !self.hasSwiped else { return }
+                self.guide?.say("Listen along, and tap any word to see what it means.")
+                self.timeline.after(5) { [weak self] in
+                    guard let self, self.scenes.count > 1, !self.hasSwiped else { return }
+                    self.guide?.say("Swipe for another scene.")
+                }
+            }
         }
     }
 
-    private func removeFeed() {
-        guard let feed else { return }
-        feed.setActive(false)
-        feed.willMove(toParent: nil)
-        feed.view.removeFromSuperview()
-        feed.removeFromParent()
-        self.feed = nil
+    private func removePlayers() {
+        for player in players {
+            player.pauseFromHost()
+            player.willMove(toParent: nil)
+            player.view.removeFromSuperview()
+            player.removeFromParent()
+        }
+        players = []
+        scenes = []
+        pager?.removeFromSuperview()
+        pager = nil
     }
 
+    /// A scene came to rest: play it (a drag that settles back without leaving the scene
+    /// keeps a scene they paused paused).
+    private func settle(on page: Int) {
+        let isNewPage = page != currentPage
+        currentPage = page
+        if isNewPage || pausedForSwipe, isOnScreen { currentPlayer?.playFromHost() }
+        pausedForSwipe = false
+        guard isNewPage, !hasSwiped else { return }
+        hasSwiped = true
+        guide?.say("Each lesson is a few scenes like these. Tap Next when you're ready.")
+        showCTA()
+    }
+
+    /// Hana's Next button, in place of the full-width CTA.
     private func showCTA() {
         guard !hasRevealedCTA else { return }
         hasRevealedCTA = true
-        revealCTA("Keep going")
+        guide?.showNext()
+    }
+}
+
+// MARK: - Two methods · Real clips
+
+/// Method 2: the level's hand-picked clips, swiped sideways, each in the app's own clip player
+/// (`ClipPlayerViewController` in its onboarding stage): the video on top and the full,
+/// word-synced transcript under it. Only the clip at rest plays. Tap the video to pause; tap a
+/// word for its meaning. Hana gives directions one bubble at a time along the bottom. There's
+/// no full-width CTA, so the clips get its height: her Next button shows after a swipe, a word
+/// tap, or a short watch, whichever comes first.
+///
+/// Clips and the first player come from the session's `ImmersionClipPreloader` (started on the
+/// lessons screen). The next clip's player is made once its neighbor is on screen, so at most
+/// two YouTube embeds load ahead of the swipe.
+final class ImmersionClipsStepViewController: ImmersionStepViewController {
+
+    /// Seconds before Next shows without a swipe or a word tap.
+    private static let ctaDelay: TimeInterval = 8
+
+    private var clips: [ImmersionContent.TasteClip] = []
+    /// By page; nil until that page's player is made.
+    private var players: [ClipPlayerViewController?] = []
+    private var pager: ImmersionPagerView?
+    /// The page at rest (the one playing, or paused by a word tap).
+    private var currentPage = 0
+    /// A swipe paused the clip at rest; play again wherever it settles.
+    private var pausedForSwipe = false
+    private var guide: ImmersionHanaGuideView?
+    private let spinner = UIActivityIndicatorView(style: .large)
+    private let statusLabel = UILabel()
+    private var loadTask: Task<Void, Never>?
+    private var isRevealed = false
+    private var hasRevealedCTA = false
+    private var hasPlayedIn = false
+    private var hasTappedWord = false
+    private var hasSwiped = false
+
+    private var currentPlayer: ClipPlayerViewController? {
+        players.indices.contains(currentPage) ? players[currentPage] : nil
     }
 
+    /// The stage runs down to the safe area: the CTA stays hidden for good on this screen.
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        ctaButton?.isHidden = true
+        let ctaPins = view.constraints.filter { constraint in
+            constraint.firstItem === stage && constraint.firstAttribute == .bottom
+        }
+        NSLayoutConstraint.deactivate(ctaPins)
+        stage.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8).isActive = true
+    }
+
+    override func buildStage() {
+        setupOnboarding(title: "Method 2 · Real clips", subtitle: "Real Japanese, picked for your level.")
+        removePlayers()
+        loadTask?.cancel()
+        isRevealed = false
+        hasRevealedCTA = false
+        hasPlayedIn = false
+        hasTappedWord = false
+        hasSwiped = false
+
+        let guide = ImmersionHanaGuideView()
+        guide.onNext = { [weak self] in self?.ctaTapped() }
+        stage.addSubview(guide)
+        NSLayoutConstraint.activate([
+            guide.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            guide.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            guide.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+        ])
+        self.guide = guide
+
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.text = nil
+        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.textAlignment = .center
+        statusLabel.numberOfLines = 0
+        stage.addSubview(spinner)
+        stage.addSubview(statusLabel)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
+            statusLabel.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 32),
+            statusLabel.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -32),
+        ])
+        spinner.startAnimating()
+
+        let level = immersion.jlptLevel
+        let preloader = immersion.clipPreloader
+        loadTask = Task { [weak self] in
+            let clips = await preloader.clips(level: level)
+            guard !Task.isCancelled, let self else { return }
+            self.spinner.stopAnimating()
+            if clips.isEmpty {
+                self.statusLabel.text = "Couldn't load clips right now."
+                self.guide?.say("No worries, they'll be waiting for you in the app.")
+                self.showCTA()
+            } else {
+                self.installClips(clips)
+            }
+        }
+    }
+
+    override func play() {
+        hasPlayedIn = true
+        reveal()
+        timeline.after(Self.ctaDelay) { [weak self] in self?.showCTA() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Back from a word's sheet or a later step: pick up again once revealed.
+        if isRevealed { currentPlayer?.startPlayback() }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        players.forEach { $0?.pausePlayback() }
+    }
+
+    /// Swipes, taps on a clip, or on a definition are theirs, never tap-to-skip.
+    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if let pager, let touched = touch.view, touched.isDescendant(of: pager) { return false }
+        if DefinitionCalloutPresenter.shared.isShowingCallout(at: touch.location(in: view), in: view) {
+            return false
+        }
+        return super.gestureRecognizer(gestureRecognizer, shouldReceive: touch)
+    }
+
+    /// Replaces the hand-off to the coordinator; the playground uses it to close.
+    var continueHandler: (() -> Void)?
+
     override func ctaTapped() {
-        feed?.setActive(false)
-        super.ctaTapped()
+        players.forEach { $0?.pausePlayback() }
+        if let continueHandler {
+            continueHandler()
+        } else {
+            super.ctaTapped()
+        }
+    }
+
+    // MARK: Layout
+
+    /// The pager (dots on top) down to just above Hana at her shortest: a longer line grows
+    /// over the transcript's end instead of resizing the players.
+    private func installClips(_ clips: [ImmersionContent.TasteClip]) {
+        self.clips = clips
+        players = Array(repeating: nil, count: clips.count)
+        currentPage = 0
+
+        let pager = ImmersionPagerView(pageCount: clips.count)
+        pager.onFocusChanged = { [weak self] _ in
+            // Mid-swipe, the next clip took the center: stop the one leaving.
+            guard let self else { return }
+            self.currentPlayer?.pausePlayback()
+            self.pausedForSwipe = true
+        }
+        pager.onSettled = { [weak self] page in self?.settle(on: page) }
+        stage.addSubview(pager)
+        if let guide { stage.bringSubviewToFront(guide) }
+        NSLayoutConstraint.activate([
+            pager.topAnchor.constraint(equalTo: stage.topAnchor),
+            pager.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            pager.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            pager.bottomAnchor.constraint(
+                equalTo: stage.bottomAnchor,
+                constant: -(ImmersionHanaGuideView.minimumHeight + 8)
+            ),
+        ])
+        self.pager = pager
+
+        // The first clip's player (likely made on the lessons screen), and the next one's.
+        ensurePlayer(at: 0)
+        ensurePlayer(at: 1)
+
+        pager.alpha = 0
+        // Loaded after the step played in: slide in now. Before: `play()` does it.
+        if hasPlayedIn { reveal() }
+    }
+
+    /// Makes page `index`'s player if it isn't there yet (its embed starts loading).
+    private func ensurePlayer(at index: Int) {
+        guard let pager, clips.indices.contains(index), players[index] == nil else { return }
+        let player = immersion.clipPreloader.player(for: clips[index])
+        player.onWordTapped = { [weak self] in self?.wordTapped() }
+        pager.host(player, at: index, in: self)
+        players[index] = player
+    }
+
+    private func reveal() {
+        guard !isRevealed, !clips.isEmpty else { return }
+        isRevealed = true
+        if let pager { slideIn([pager], initialDelay: 0.1) }
+        HapticsHelper.lightHaptic()
+        currentPlayer?.startPlayback()
+        timeline.after(0.7) { [weak self] in
+            guard let self else { return }
+            self.guide?.say(self.clips.count > 1
+                ? "These are real clips, picked for your level."
+                : "This is a real clip, picked for your level.")
+            self.timeline.after(3.2) { [weak self] in
+                guard let self, !self.hasTappedWord, !self.hasSwiped else { return }
+                self.guide?.say("Tap any word to see what it means.")
+                self.timeline.after(5) { [weak self] in
+                    guard let self, self.clips.count > 1, !self.hasTappedWord, !self.hasSwiped else { return }
+                    self.guide?.say("Not your thing? Swipe for another.")
+                }
+            }
+        }
+    }
+
+    private func removePlayers() {
+        for player in players.compactMap({ $0 }) {
+            player.pausePlayback()
+            player.willMove(toParent: nil)
+            player.view.removeFromSuperview()
+            player.removeFromParent()
+        }
+        players = []
+        clips = []
+        pager?.removeFromSuperview()
+        pager = nil
+    }
+
+    // MARK: Swiping
+
+    /// A clip came to rest: play it, and get the one after it loading. A drag that settles
+    /// back without leaving the clip keeps a clip they paused paused.
+    private func settle(on page: Int) {
+        ensurePlayer(at: page)
+        ensurePlayer(at: page + 1)
+        let isNewPage = page != currentPage
+        currentPage = page
+        if isNewPage || pausedForSwipe, isOnScreen { currentPlayer?.startPlayback() }
+        pausedForSwipe = false
+        if isNewPage { swiped() }
+    }
+
+    private var isOnScreen: Bool { view.window != nil && presentedViewController == nil }
+
+    // MARK: Next
+
+    private func wordTapped() {
+        guard !hasTappedWord else { return }
+        hasTappedWord = true
+        guide?.say(hasSwiped || clips.count < 2
+            ? "Nice! Tap Next when you're ready."
+            : "Nice! Swipe for another, or tap Next.")
+        showCTA()
+    }
+
+    private func swiped() {
+        guard !hasSwiped else { return }
+        hasSwiped = true
+        guide?.say(hasTappedWord
+            ? "You'll get a few of these daily. Tap Next!"
+            : "You'll get a few of these daily. Tap a word!")
+        showCTA()
+    }
+
+    /// Hana's Next button, in place of the full-width CTA.
+    private func showCTA() {
+        guard !hasRevealedCTA else { return }
+        hasRevealedCTA = true
+        guide?.showNext()
     }
 }
 
@@ -465,24 +730,51 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
         ("Your plan is ready.", "Set up for \(natural.displayName) · \(natural.minutesPerDay) min a day")
     }
 
-    override var planCard: TutorPlanCard.Content {
+    /// The immersion plan has its own card (`ImmersionDailyMixCard`); the rest of the reveal
+    /// matches the shared one: summary streams in, rows follow, then Hana chimes in.
+    override func showPlan(done: @escaping () -> Void) {
         let mix = immersion.dailyMix
-        return TutorPlanCard.Content(
-            eyebrow: "\(natural.track) · YOUR DAILY MIX",
-            title: "Every day",
+        let card = ImmersionDailyMixCard(
+            eyebrow: "\(natural.track.uppercased()) · DAILY MIX",
+            minutes: natural.minutesPerDay,
             rows: [
-                TutorPlanCard.Row(
-                    label: "🎧",
-                    title: "\(mix.scenes) \(mix.scenes == 1 ? "scene" : "scenes") from \(immersion.firstLesson.title)",
-                    detail: nil
+                ImmersionDailyMixCard.Row(
+                    symbol: "headphones",
+                    tint: TutorPalette.sakura,
+                    title: "\(mix.scenes) story \(mix.scenes == 1 ? "scene" : "scenes")",
+                    detail: "From \(immersion.firstLesson.title)",
+                    weight: CGFloat(mix.scenes * 3)
                 ),
-                TutorPlanCard.Row(
-                    label: "📱",
-                    title: "\(mix.clips) real \(mix.clips == 1 ? "clip" : "clips") at your level",
-                    detail: nil
+                ImmersionDailyMixCard.Row(
+                    symbol: "play.rectangle.fill",
+                    tint: .systemIndigo,
+                    title: "\(mix.clips) real \(mix.clips == 1 ? "clip" : "clips")",
+                    detail: "Picked for your level",
+                    weight: CGFloat(mix.clips)
                 ),
             ]
         )
+        stage.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: stage.topAnchor, constant: 16),
+            card.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 20),
+            card.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -20),
+            card.bottomAnchor.constraint(lessThanOrEqualTo: stage.bottomAnchor),
+        ])
+        slideIn([card], initialDelay: 0.15)
+        HapticsHelper.successHaptic()
+
+        let summary = planSummary
+        timeline.after(0.55) { [weak self] in
+            self?.stream(summary, into: card.summaryLabel) { [weak self] in
+                guard let self else { return }
+                card.fillSplitBar()
+                self.slideIn(card.rowViews, stagger: 0.08)
+                self.timeline.after(0.6) { [weak self] in
+                    self?.playAfterPlan(below: card, done: done)
+                }
+            }
+        }
     }
 
     override var planSummary: String {
@@ -494,6 +786,254 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
             TutorLine("プラン、できたよ！", "Your plan is ready!"),
             TutorLine("レッスンも動画も、毎日ちょっとずつね。", "Lessons and videos, a little each day."),
         ]
+    }
+}
+
+/// The finished plan on the immersion flow: what a day holds, as a split bar (scenes run about
+/// three minutes, clips about one) over a row per kind with a tinted symbol tile.
+final class ImmersionDailyMixCard: UIView {
+
+    struct Row {
+        /// SF Symbol name.
+        let symbol: String
+        let tint: UIColor
+        let title: String
+        let detail: String
+        /// Share of the day, for the split bar.
+        let weight: CGFloat
+    }
+
+    let summaryLabel = UILabel()
+    private(set) var rowViews: [UIView] = []
+    private let bar: SplitBar
+
+    init(eyebrow: String, minutes: Int, rows: [Row]) {
+        bar = SplitBar(segments: rows.map { ($0.tint, $0.weight) })
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = ExperimentPalette.cardSurface
+        layer.cornerRadius = 22
+        layer.cornerCurve = .continuous
+        layer.borderWidth = ExperimentCardStroke.normalWidth
+        layer.borderColor = ExperimentPalette.cardBorder.cgColor
+
+        let eyebrowLabel = UILabel()
+        eyebrowLabel.text = eyebrow
+        eyebrowLabel.font = .systemFont(ofSize: 12, weight: .bold)
+        eyebrowLabel.textColor = .secondaryLabel
+        eyebrowLabel.adjustsFontSizeToFitWidth = true
+        eyebrowLabel.minimumScaleFactor = 0.8
+
+        let minutesLabel = UILabel()
+        minutesLabel.attributedText = Self.minutesText(minutes)
+        minutesLabel.setContentHuggingPriority(.required, for: .horizontal)
+        minutesLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let title = UILabel()
+        title.text = "Every day"
+        title.font = .systemFont(ofSize: 22, weight: .bold)
+        title.textColor = .label
+
+        let titleColumn = UIStackView(arrangedSubviews: [eyebrowLabel, title])
+        titleColumn.axis = .vertical
+        titleColumn.spacing = 2
+
+        let header = UIStackView(arrangedSubviews: [titleColumn, minutesLabel])
+        header.alignment = .lastBaseline
+        header.spacing = 12
+
+        summaryLabel.font = .preferredFont(forTextStyle: .subheadline)
+        summaryLabel.textColor = .secondaryLabel
+        summaryLabel.numberOfLines = 0
+
+
+        rowViews = rows.enumerated().map { index, row in
+            let view = Self.rowView(row, showsDivider: index > 0)
+            view.alpha = 0
+            return view
+        }
+        let rowStack = UIStackView(arrangedSubviews: rowViews)
+        rowStack.axis = .vertical
+        rowStack.spacing = 0
+
+        let stack = UIStackView(arrangedSubviews: [header, summaryLabel, bar, rowStack])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.setCustomSpacing(16, after: summaryLabel)
+        stack.setCustomSpacing(8, after: bar)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: ImmersionDailyMixCard, _) in
+            view.layer.borderColor = ExperimentPalette.cardBorder.cgColor
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Grows the split bar's segments in from the left, one after another.
+    func fillSplitBar() {
+        bar.fill()
+    }
+
+    /// Colored segments side by side by weight, on a track, with a small gap between them.
+    /// Each starts collapsed against its left edge until `fill()`.
+    private final class SplitBar: UIView {
+
+        private static let gap: CGFloat = 2
+        private var segments: [(view: UIView, weight: CGFloat)] = []
+        private var isFilled = false
+
+        init(segments: [(color: UIColor, weight: CGFloat)]) {
+            super.init(frame: .zero)
+            backgroundColor = ExperimentPalette.progressBarTrack
+            layer.cornerRadius = 4
+            layer.cornerCurve = .continuous
+            clipsToBounds = true
+            translatesAutoresizingMaskIntoConstraints = false
+            heightAnchor.constraint(equalToConstant: 8).isActive = true
+            isAccessibilityElement = false
+            self.segments = segments.map { segment in
+                let view = UIView()
+                view.backgroundColor = segment.color
+                // Grows from its left edge.
+                view.layer.anchorPoint = CGPoint(x: 0, y: 0.5)
+                view.transform = CGAffineTransform(scaleX: 0.001, y: 1)
+                addSubview(view)
+                return (view, segment.weight)
+            }
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        /// Bounds and center only, so an in-flight scale isn't disturbed.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let total = segments.reduce(0) { $0 + $1.weight }
+            guard total > 0 else { return }
+            let usable = bounds.width - Self.gap * CGFloat(max(0, segments.count - 1))
+            var x: CGFloat = 0
+            for (view, weight) in segments {
+                let width = max(0, usable * weight / total)
+                view.bounds = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+                view.center = CGPoint(x: x, y: bounds.midY)
+                x += width + Self.gap
+            }
+        }
+
+        func fill() {
+            guard !isFilled else { return }
+            isFilled = true
+            for (index, segment) in segments.enumerated() {
+                let view = segment.view
+                guard !TutorStepViewController.reducesMotion else {
+                    view.transform = .identity
+                    continue
+                }
+                UIView.animate(
+                    withDuration: 0.5,
+                    delay: 0.12 * Double(index),
+                    options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    view.transform = .identity
+                }
+            }
+        }
+    }
+
+    /// "10 min" with the number large and the unit small.
+    private static func minutesText(_ minutes: Int) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: "\(minutes)", attributes: [
+            .font: roundedBoldFont(ofSize: 28),
+            .foregroundColor: UIColor.label,
+        ])
+        text.append(NSAttributedString(string: " min", attributes: [
+            .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+            .foregroundColor: UIColor.secondaryLabel,
+        ]))
+        return text
+    }
+
+    private static func roundedBoldFont(ofSize size: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: .bold)
+        guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
+        return UIFont(descriptor: descriptor, size: size)
+    }
+
+    private static func rowView(_ row: Row, showsDivider: Bool) -> UIView {
+        let tile = UIView()
+        tile.backgroundColor = row.tint.withAlphaComponent(0.14)
+        tile.layer.cornerRadius = 12
+        tile.layer.cornerCurve = .continuous
+        tile.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: UIImage(
+            systemName: row.symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+        ))
+        icon.tintColor = row.tint
+        icon.contentMode = .center
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(icon)
+        NSLayoutConstraint.activate([
+            tile.widthAnchor.constraint(equalToConstant: 42),
+            tile.heightAnchor.constraint(equalToConstant: 42),
+            icon.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+        ])
+
+        let title = UILabel()
+        title.text = row.title
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.textColor = .label
+
+        let detail = UILabel()
+        detail.text = row.detail
+        detail.font = .preferredFont(forTextStyle: .subheadline)
+        detail.textColor = .secondaryLabel
+        detail.numberOfLines = 2
+
+        let text = UIStackView(arrangedSubviews: [title, detail])
+        text.axis = .vertical
+        text.spacing = 1
+
+        let content = UIStackView(arrangedSubviews: [tile, text])
+        content.spacing = 12
+        content.alignment = .center
+        content.translatesAutoresizingMaskIntoConstraints = false
+
+        let container = UIView()
+        container.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            content.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        if showsDivider {
+            let divider = UIView()
+            divider.backgroundColor = ExperimentPalette.cardBorder
+            divider.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(divider)
+            NSLayoutConstraint.activate([
+                divider.topAnchor.constraint(equalTo: container.topAnchor),
+                divider.leadingAnchor.constraint(equalTo: text.leadingAnchor),
+                divider.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                divider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            ])
+        }
+        container.isAccessibilityElement = true
+        container.accessibilityLabel = "\(row.title), \(row.detail)"
+        return container
     }
 }
 
@@ -556,6 +1096,12 @@ final class ImmersionWelcomeStepViewController: TutorReadyStepViewController {
             "🎧  \(immersion.firstLesson.title)",
             "📱  Clips at your level",
             "⏱️  \(immersion.minutesPerDay) min a day",
+        ]
+    }
+    override var readyLeadLines: [TutorLine] {
+        [
+            TutorLine("やったー！仲間になってくれて、ありがとう！", "Yay! Thank you for joining me!"),
+            TutorLine("一緒に日本語、いっぱい聞こうね！", "Let's listen to lots of Japanese together!"),
         ]
     }
     override var readyFarewell: TutorLine { TutorLine("これからよろしくね！", "I'm excited to learn with you!") }

@@ -47,7 +47,7 @@ enum ListenFirstOnboardingFlow {
     }
 }
 
-/// The compact glass paywall as an onboarding step. The only way past it is access: a trial,
+/// The compact plain glass paywall ("Bold hero · glass compact · plain") as an onboarding step. The only way past it is access: a trial,
 /// purchase, or restore writes the entitlement, then finishes setup into the app.
 final class ListenFirstPaywallStepViewController: OnboardingViewController {
 
@@ -59,9 +59,11 @@ final class ListenFirstPaywallStepViewController: OnboardingViewController {
     /// getting-ready screen comes after it).
     var continuesToNextStep = false
 
-    private let paywall = PaywallBoldHeroGlassViewController(
-        provider: MockPaywallProvider(),
+    /// Built on first use, once the coordinator is set: previews never charge, so they keep the mock.
+    private lazy var paywall = PaywallBoldHeroGlassViewController(
+        provider: coordinator?.isPreviewMode == true ? MockPaywallProvider() : PaywallProviders.live(),
         headline: .compact,
+        showsColorBlobs: false,
         showsClose: false
     )
 

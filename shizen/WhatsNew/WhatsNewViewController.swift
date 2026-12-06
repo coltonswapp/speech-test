@@ -115,6 +115,9 @@ final class WhatsNewViewController: UIViewController {
 }
 
 private final class WhatsNewItemRow: UIView {
+    /// Fits wide 20pt symbols at natural size; square ones stay centered in the column.
+    private static let iconColumnWidth: CGFloat = 32
+
     init(item: WhatsNewChangelog.Item) {
         super.init(frame: .zero)
 
@@ -124,6 +127,10 @@ private final class WhatsNewItemRow: UIView {
             ?? UIImage(systemName: "sparkles", withConfiguration: symbol)
         icon.tintColor = .secondaryLabel
         icon.preferredSymbolConfiguration = symbol
+        // Keep each symbol's own aspect ratio (wide glyphs like bubble.left.and.bubble.right
+        // were being squashed into a square). Height follows the symbol; width is a fixed
+        // column so titles line up, and anything wider than the column scales down to fit.
+        icon.contentMode = .scaleAspectFit
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -157,8 +164,7 @@ private final class WhatsNewItemRow: UIView {
         accessibilityLabel = [item.title, item.body].filter { !$0.isEmpty }.joined(separator: ". ")
 
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: SettingsMenuStyle.iconSize.width),
-            icon.heightAnchor.constraint(equalToConstant: SettingsMenuStyle.iconSize.height),
+            icon.widthAnchor.constraint(equalToConstant: Self.iconColumnWidth),
 
             row.topAnchor.constraint(equalTo: topAnchor),
             row.leadingAnchor.constraint(equalTo: leadingAnchor),

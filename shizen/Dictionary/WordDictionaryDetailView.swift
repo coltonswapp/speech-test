@@ -24,7 +24,23 @@ final class WordDictionaryDetailView: UIView {
     private lazy var wordActionsCenterConstraint = wordActionsStack.centerYAnchor.constraint(
         equalTo: selectedWordLabel.topAnchor
     )
-    private let dictionaryFormLabel = UILabel()
+    /// Its own section under the header when the lemma differs from the shown word (乱れて → 乱れる):
+    /// furigana word a step under the headword, then the reading line, with a small speak button.
+    private let dictionaryFormSection = UIStackView()
+    private let dictionaryFormSectionTitle = UILabel()
+    private let dictionaryFormRow = UIStackView()
+    private let dictionaryFormContent = UIStackView()
+    private let dictionaryFormWordLabel = FuriganaTranscriptLabel()
+    private let dictionaryFormReadingLabel = UILabel()
+    private let dictionaryFormActionsColumn = UIView()
+    private let speakDictionaryFormButton = UIButton(type: .system)
+    private let speakDictionaryFormGlyphView = UIImageView()
+    private lazy var dictionaryFormActionsCenterConstraint = speakDictionaryFormButton.centerYAnchor.constraint(
+        equalTo: dictionaryFormWordLabel.topAnchor
+    )
+    private let dividerBeforeDictionaryForm = WordDictionaryDetailView.makeHairlineDivider()
+    /// What the section shows, kept so a Dynamic Type change can re-render the ruby.
+    private var shownDictionaryForm: (form: String, kana: String, romaji: String)?
     /// Why a kana word got this entry (usually written in kana, pinned) or none (depends on context).
     private let lookupNoteLabel = UILabel()
     /// Names the tapped form (Polite past, Te-form, …) when the headword stays as tapped.
@@ -53,6 +69,11 @@ final class WordDictionaryDetailView: UIView {
     private var isAwaitingSpanGloss = false
     private var isShowingSaveConfirmation = false
     private var saveButtonHideTask: Task<Void, Never>?
+    /// Inline create-flashcard composer, opened by the save button.
+    private let flashcardComposer = FlashcardComposerView()
+    private var isFlashcardComposerOpen = false
+    /// Folder the last flashcard went to, so the picker starts there.
+    private static var lastFlashcardFolderID = SavedVocabularyStore.inboxID
 
     private let contextualCardContainer = UIView()
     private let contextualCardSurface = GlossCardSurfaceView()
@@ -215,6 +236,8 @@ final class WordDictionaryDetailView: UIView {
     private static let edgeControlLift: CGFloat = 8
 
     private static let audioButtonSize: CGFloat = 56
+    /// The dictionary form's speak button: same glass chrome, one size down.
+    private static let compactAudioButtonSize: CGFloat = 40
     private static let audioGlyphColor = UIColor.systemYellow
 
     override init(frame: CGRect) {
@@ -265,6 +288,7 @@ final class WordDictionaryDetailView: UIView {
         dictionaryFlashcardDefinition = nil
         isAwaitingSpanGloss = false
         lastConfiguredSurface = surface
+        closeFlashcardComposer(animated: false)
         lastConfiguredSentence = sentence
         lastGlossFraming = glossFraming ?? Self.inferredGlossFraming(sentence: sentence, surface: surface)
 
@@ -276,7 +300,7 @@ final class WordDictionaryDetailView: UIView {
             contextualFlashcardDefinition = nil
             rankedFlashcardDefinition = nil
             dictionaryFlashcardDefinition = nil
-            dictionaryFormLabel.isHidden = true
+            hideDictionaryForm()
             setLookupNote(nil)
             hideConjugationForm()
             contextualCardContainer.isHidden = true
@@ -380,16 +404,9 @@ final class WordDictionaryDetailView: UIView {
             let reading = lookup.dictionaryFormReading ?? dictionaryForm
             let lemmaRomaji = HiraganaRomaji.romanize(reading)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            dictionaryFormLabel.attributedText = Self.prominentDictionaryFormText(
-                dictionaryForm,
-                kana: reading,
-                romaji: lemmaRomaji,
-                baseFont: dictionaryFormLabel.font ?? .preferredFont(forTextStyle: .subheadline)
-            )
-            dictionaryFormLabel.isHidden = false
+            showDictionaryForm(dictionaryForm, kana: reading, romaji: lemmaRomaji, displayedHeadword: displayHeadword)
         } else {
-            dictionaryFormLabel.text = nil
-            dictionaryFormLabel.isHidden = true
+            hideDictionaryForm()
         }
 
         if keepsTappedForm, let primary,
@@ -839,6 +856,7 @@ final class WordDictionaryDetailView: UIView {
         dictionaryFlashcardDefinition = nil
 
         lastConfiguredSurface = surface
+        closeFlashcardComposer(animated: false)
         lastConfiguredSentence = sentence
         updateCommonUsesButton()
         lastGlossFraming = .inSentence
@@ -867,8 +885,7 @@ final class WordDictionaryDetailView: UIView {
             inSentence: lastConfiguredSentence
         )
         setReadingLine(kana: reading, romaji: romaji, headword: surface)
-        dictionaryFormLabel.text = nil
-        dictionaryFormLabel.isHidden = true
+        hideDictionaryForm()
         setLookupNote(nil)
         hideConjugationForm()
         speechText = reading.isEmpty ? surface : reading
@@ -1773,38 +1790,92 @@ final class WordDictionaryDetailView: UIView {
             let reading = JMDictStore.shared.kanaReadingForDisplay(surface: trimmed, matching: primary)
             let romaji = HiraganaRomaji.romanize(reading)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let line = Self.readingLine(kana: reading, romaji: romaji, headword: trimmed)
-            if line.isEmpty {
-                dictionaryFormLabel.text = "Dictionary form: \(trimmed)"
-            } else {
-                dictionaryFormLabel.text = "Dictionary form: \(trimmed) · \(line)"
-            }
-            dictionaryFormLabel.isHidden = false
+            showDictionaryForm(trimmed, kana: reading, romaji: romaji, displayedHeadword: surface)
         }
     }
 
-    /// "Dictionary form  来る  くる · kuru" with the word itself in a larger semibold label color,
-    /// so the lemma reads as the second anchor under the tapped headword.
-    private static func prominentDictionaryFormText(
-        _ dictionaryForm: String,
-        kana: String,
-        romaji: String,
-        baseFont: UIFont
-    ) -> NSAttributedString {
-        let secondary: [NSAttributedString.Key: Any] = [
-            .font: baseFont,
-            .foregroundColor: UIColor.secondaryLabel,
-        ]
-        let text = NSMutableAttributedString(string: "Dictionary form  ", attributes: secondary)
-        text.append(NSAttributedString(string: dictionaryForm, attributes: [
-            .font: UIFont.preferredFont(forTextStyle: .title3).semibold(),
-            .foregroundColor: UIColor.label,
-        ]))
-        let reading = Self.readingLine(kana: kana, romaji: romaji, headword: dictionaryForm)
-        if !reading.isEmpty {
-            text.append(NSAttributedString(string: "  \(reading)", attributes: secondary))
+    /// Fills the DICTIONARY FORM section. Hidden when the form is the word already shown up top.
+    private func showDictionaryForm(_ form: String, kana: String, romaji: String, displayedHeadword: String) {
+        let form = form.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !form.isEmpty,
+              form != displayedHeadword.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            hideDictionaryForm()
+            return
         }
-        return text
+        shownDictionaryForm = (form, kana.trimmingCharacters(in: .whitespacesAndNewlines), romaji)
+        renderDictionaryForm()
+        dictionaryFormSection.isHidden = false
+        dividerBeforeDictionaryForm.isHidden = false
+    }
+
+    private func hideDictionaryForm() {
+        shownDictionaryForm = nil
+        dictionaryFormWordLabel.attributedText = nil
+        dictionaryFormReadingLabel.text = nil
+        dictionaryFormSection.isHidden = true
+        dividerBeforeDictionaryForm.isHidden = true
+    }
+
+    /// Same furigana, tight line height, and ruby inset as the headword, at `title1` bold.
+    private func renderDictionaryForm() {
+        guard let shown = shownDictionaryForm else { return }
+        let font = Self.dictionaryFormWordFont(compatibleWith: traitCollection)
+        dictionaryFormWordLabel.font = font
+        let attributed = JapaneseFuriganaBuilder.attributedString(
+            for: shown.form,
+            font: font,
+            textColor: .label
+        )
+        JapaneseFuriganaBuilder.applyScrubDisplay(
+            to: dictionaryFormWordLabel,
+            attributed: Self.headwordWithTightLineHeight(attributed),
+            contentInsets: UIEdgeInsets(
+                top: JapaneseFuriganaBuilder.wordDetailRubyTopInset(for: font),
+                left: 0,
+                bottom: 0,
+                right: 0
+            )
+        )
+        updateDictionaryFormWrapWidth()
+        // Ruby paints above the label's alignment rect, so the gap under the section title
+        // has to clear it; kana-only forms sit at the normal title spacing.
+        let rubyClearance = Self.hasRuby(attributed) ? JapaneseFuriganaBuilder.wordDetailRubyTopInset(for: font) : 0
+        dictionaryFormSection.setCustomSpacing(8 + rubyClearance, after: dictionaryFormSectionTitle)
+        dictionaryFormActionsCenterConstraint.constant = dictionaryFormWordLabel.firstLineCharacterCenterOffset
+            ?? font.lineHeight / 2
+
+        let line = Self.readingLine(kana: shown.kana, romaji: shown.romaji, headword: shown.form)
+        dictionaryFormReadingLabel.text = line.isEmpty ? nil : line
+        dictionaryFormReadingLabel.isHidden = line.isEmpty
+
+        dictionaryFormContent.accessibilityLabel = [shown.form, line].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private static func dictionaryFormWordFont(compatibleWith traits: UITraitCollection) -> UIFont {
+        UIFont.preferredFont(forTextStyle: .title1, compatibleWith: traits).bold()
+    }
+
+    private static func hasRuby(_ attributed: NSAttributedString) -> Bool {
+        let key = NSAttributedString.Key(kCTRubyAnnotationAttributeName as String)
+        var found = false
+        attributed.enumerateAttribute(key, in: NSRange(location: 0, length: attributed.length)) { value, _, stop in
+            if value != nil {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// Lets a long form wrap beside the speak button, like `updateSelectedWordWrapWidth`.
+    private func updateDictionaryFormWrapWidth() {
+        let available = dictionaryFormRow.bounds.width
+            - dictionaryFormActionsColumn.bounds.width
+            - dictionaryFormRow.spacing
+        guard available > 1,
+              abs(dictionaryFormWordLabel.preferredMaxLayoutWidth - available) > 0.5 else { return }
+        dictionaryFormWordLabel.preferredMaxLayoutWidth = available
+        dictionaryFormWordLabel.invalidateIntrinsicContentSize()
     }
 
     /// "DEFINITIONS · 破く" when the listed entries belong to a headword other than the one
@@ -2020,12 +2091,6 @@ final class WordDictionaryDetailView: UIView {
         romajiLabel.textAlignment = .natural
         romajiLabel.numberOfLines = 0
 
-        dictionaryFormLabel.font = .preferredFont(forTextStyle: .subheadline)
-        dictionaryFormLabel.textColor = .tertiaryLabel
-        dictionaryFormLabel.textAlignment = .natural
-        dictionaryFormLabel.numberOfLines = 0
-        dictionaryFormLabel.isHidden = true
-
         conjugationFormLabel.font = .preferredFont(forTextStyle: .subheadline)
         conjugationFormLabel.adjustsFontForContentSizeCategory = true
         conjugationFormLabel.textColor = .secondaryLabel
@@ -2036,7 +2101,6 @@ final class WordDictionaryDetailView: UIView {
         wordContentStack.addArrangedSubview(romajiLabel)
         wordContentStack.addArrangedSubview(conjugationFormLabel)
         wordContentStack.setCustomSpacing(10, after: romajiLabel)
-        wordContentStack.addArrangedSubview(dictionaryFormLabel)
 
         lookupNoteLabel.font = .preferredFont(forTextStyle: .footnote)
         lookupNoteLabel.adjustsFontForContentSizeCategory = true
@@ -2371,8 +2435,21 @@ final class WordDictionaryDetailView: UIView {
         compoundsSectionStack.addArrangedSubview(compoundsSectionTitle)
         compoundsSectionStack.addArrangedSubview(compoundStack)
 
+        setupDictionaryFormSection(titleFont: sectionHeaderFont)
+
         contentStack.addArrangedSubview(wordHeaderStack)
         contentStack.setCustomSpacing(16, after: wordHeaderStack)
+        flashcardComposer.isHidden = true
+        flashcardComposer.alpha = 0
+        flashcardComposer.onCreate = { [weak self] option, folderID, card in
+            self?.createFlashcard(option, folderID: folderID, card: card)
+        }
+        contentStack.addArrangedSubview(flashcardComposer)
+        contentStack.setCustomSpacing(20, after: flashcardComposer)
+        contentStack.addArrangedSubview(dividerBeforeDictionaryForm)
+        contentStack.setCustomSpacing(16, after: dividerBeforeDictionaryForm)
+        contentStack.addArrangedSubview(dictionaryFormSection)
+        contentStack.setCustomSpacing(16, after: dictionaryFormSection)
         contentStack.addArrangedSubview(dividerAfterWord)
         contentStack.setCustomSpacing(16, after: dividerAfterWord)
         glossColumn.axis = .vertical
@@ -2407,11 +2484,90 @@ final class WordDictionaryDetailView: UIView {
         contentStack.addArrangedSubview(compoundsSectionStack)
 
         dividerAfterWord.isHidden = true
+        hideDictionaryForm()
         kanjiSectionStack.isHidden = true
         dividerBeforeDefinitions.isHidden = true
         definitionsSectionTitle.isHidden = true
         dividerBeforeCompounds.isHidden = true
         compoundsSectionStack.isHidden = true
+    }
+
+    /// Section title, then the word and reading line in a column beside a compact speak button
+    /// that centers on the word's first line, the same arrangement as the header.
+    private func setupDictionaryFormSection(titleFont: UIFont) {
+        dictionaryFormSectionTitle.text = "DICTIONARY FORM"
+        dictionaryFormSectionTitle.font = titleFont
+        dictionaryFormSectionTitle.textColor = .secondaryLabel
+
+        dictionaryFormWordLabel.clipsToBounds = false
+        dictionaryFormWordLabel.numberOfLines = 2
+        dictionaryFormWordLabel.lineBreakMode = .byWordWrapping
+        dictionaryFormWordLabel.textAlignment = .natural
+        dictionaryFormWordLabel.textColor = .label
+        dictionaryFormWordLabel.font = Self.dictionaryFormWordFont(compatibleWith: traitCollection)
+        dictionaryFormWordLabel.verticalTextInsetsAffectAlignmentRect = true
+        dictionaryFormWordLabel.alignmentRectHugsBaseText = true
+        dictionaryFormWordLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        dictionaryFormWordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        dictionaryFormReadingLabel.font = romajiLabel.font
+        dictionaryFormReadingLabel.adjustsFontForContentSizeCategory = true
+        dictionaryFormReadingLabel.textColor = .secondaryLabel
+        dictionaryFormReadingLabel.textAlignment = .natural
+        dictionaryFormReadingLabel.numberOfLines = 0
+
+        dictionaryFormContent.axis = .vertical
+        dictionaryFormContent.alignment = .fill
+        dictionaryFormContent.spacing = 6
+        dictionaryFormContent.clipsToBounds = false
+        dictionaryFormContent.isAccessibilityElement = true
+        dictionaryFormContent.accessibilityTraits = .staticText
+        dictionaryFormContent.addArrangedSubview(dictionaryFormWordLabel)
+        dictionaryFormContent.addArrangedSubview(dictionaryFormReadingLabel)
+        dictionaryFormContent.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        dictionaryFormContent.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        Self.configureGlassAudioButton(
+            speakDictionaryFormButton,
+            glyphView: speakDictionaryFormGlyphView,
+            symbolName: "speaker.wave.2.fill",
+            glyphPointSize: 16,
+            accessibilityLabel: "Speak dictionary form",
+            size: Self.compactAudioButtonSize
+        )
+        speakDictionaryFormButton.addTarget(self, action: #selector(speakDictionaryFormTapped), for: .touchUpInside)
+        speakDictionaryFormButton.setContentHuggingPriority(.required, for: .horizontal)
+        speakDictionaryFormButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        dictionaryFormActionsColumn.clipsToBounds = false
+        dictionaryFormActionsColumn.setContentHuggingPriority(.required, for: .horizontal)
+        dictionaryFormActionsColumn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        dictionaryFormActionsColumn.addSubview(speakDictionaryFormButton)
+
+        dictionaryFormRow.axis = .horizontal
+        dictionaryFormRow.alignment = .fill
+        dictionaryFormRow.spacing = 16
+        dictionaryFormRow.clipsToBounds = false
+        dictionaryFormRow.addArrangedSubview(dictionaryFormContent)
+        dictionaryFormRow.addArrangedSubview(dictionaryFormActionsColumn)
+        // The center constraint spans the column and the word label, so the row has to exist first.
+        NSLayoutConstraint.activate([
+            speakDictionaryFormButton.leadingAnchor.constraint(equalTo: dictionaryFormActionsColumn.leadingAnchor),
+            speakDictionaryFormButton.trailingAnchor.constraint(equalTo: dictionaryFormActionsColumn.trailingAnchor),
+            speakDictionaryFormButton.bottomAnchor.constraint(lessThanOrEqualTo: dictionaryFormActionsColumn.bottomAnchor),
+            dictionaryFormActionsCenterConstraint,
+        ])
+
+        dictionaryFormSection.axis = .vertical
+        dictionaryFormSection.alignment = .fill
+        dictionaryFormSection.spacing = 8
+        dictionaryFormSection.clipsToBounds = false
+        dictionaryFormSection.addArrangedSubview(dictionaryFormSectionTitle)
+        dictionaryFormSection.addArrangedSubview(dictionaryFormRow)
+
+        // The word carries baked-in ruby, so it is re-rendered rather than auto-scaled.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
+            self.renderDictionaryForm()
+        }
     }
 
     override func didMoveToWindow() {
@@ -2424,7 +2580,9 @@ final class WordDictionaryDetailView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         updateSelectedWordWrapWidth()
+        updateDictionaryFormWrapWidth()
         speakWordButton.bringSubviewToFront(speakWordGlyphView)
+        speakDictionaryFormButton.bringSubviewToFront(speakDictionaryFormGlyphView)
         saveVocabularyButton.bringSubviewToFront(saveVocabularyGlyphView)
 #if DEBUG
         kanjiDecompositionButton.bringSubviewToFront(kanjiDecompositionGlyphView)
@@ -2437,34 +2595,96 @@ final class WordDictionaryDetailView: UIView {
         wordSpeaker.speak(speechText)
     }
 
+    @objc private func speakDictionaryFormTapped() {
+        guard let shown = shownDictionaryForm else { return }
+        wordSpeaker.speak(shown.kana.isEmpty ? shown.form : shown.kana)
+    }
+
     @objc private func saveVocabularyTapped() {
         let surface = vocabularySaveSurface
-        guard !surface.isEmpty, !isAwaitingSpanGloss, let draft = saveDraft, let presenter = nearestViewController() else { return }
+        guard !surface.isEmpty, !isAwaitingSpanGloss, let draft = saveDraft else { return }
 
         saveHaptic.impactOccurred()
         saveHaptic.prepare()
 
-        let sheet = UIAlertController(
-            title: "Save to folder",
-            message: surface,
-            preferredStyle: .actionSheet
+        if isFlashcardComposerOpen {
+            closeFlashcardComposer(animated: true)
+            return
+        }
+
+        flashcardComposer.configure(
+            options: FlashcardFormOptions.build(draft: draft, tappedSurface: lastConfiguredSurface),
+            sentence: draft.sentence,
+            tappedSurface: lastConfiguredSurface
         )
-        for folder in SavedVocabularyStore.shared.folders() {
-            let alreadyInFolder = SavedVocabularyStore.shared.contains(surface: surface, inFolderID: folder.id)
-            let title = alreadyInFolder ? "\(folder.name) (added)" : folder.name
-            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
-                self?.saveDraft(draft, toFolderID: folder.id)
-            })
+        flashcardComposer.setFolders(
+            SavedVocabularyStore.shared.folders().map { (id: $0.id, name: $0.name) },
+            selectedID: Self.lastFlashcardFolderID
+        )
+        isFlashcardComposerOpen = true
+        Self.applyGlyph(
+            saveVocabularyGlyphView,
+            symbolName: "xmark",
+            tintColor: Self.audioGlyphColor,
+            glyphPointSize: 18
+        )
+        UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.2) {
+            self.flashcardComposer.isHidden = false
+            self.flashcardComposer.alpha = 1
+            self.contentStack.layoutIfNeeded()
+            self.superview?.layoutIfNeeded()
         }
-        sheet.addAction(UIAlertAction(title: "New folder…", style: .default) { [weak self] _ in
-            self?.promptNewFolder(for: draft)
-        })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = saveVocabularyButton
-            popover.sourceRect = saveVocabularyButton.bounds
+    }
+
+    private func closeFlashcardComposer(animated: Bool) {
+        guard isFlashcardComposerOpen else { return }
+        isFlashcardComposerOpen = false
+        let changes = {
+            self.flashcardComposer.isHidden = true
+            self.flashcardComposer.alpha = 0
+            self.contentStack.layoutIfNeeded()
+            self.superview?.layoutIfNeeded()
         }
-        presenter.present(sheet, animated: true)
+        if animated {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, animations: changes)
+        } else {
+            changes()
+        }
+        if !isShowingSaveConfirmation {
+            refreshSaveButton()
+        }
+    }
+
+    private func createFlashcard(_ option: FlashcardFormOption, folderID: String?, card: UIView) {
+        guard let item = option.item ?? saveDraft else { return }
+        let folderID = folderID ?? SavedVocabularyStore.inboxID
+        Self.lastFlashcardFolderID = folderID
+        FlashcardIslandFlight.shared.launch(
+            from: card,
+            title: "Created flashcard",
+            word: option.headword,
+            tuning: FlashcardIslandFlight.Tuning(),
+            onFlightStart: { [weak self] in
+                guard let self else {
+                    // The sheet went away during the lift; still keep the card.
+                    var saved = item
+                    saved.id = UUID().uuidString
+                    saved.createdAt = Date()
+                    SavedVocabularyStore.shared.save(saved, toFolderID: folderID)
+                    return
+                }
+                // Nothing in the sheet moves until the card has left: the flight carries
+                // a snapshot, so the composer folds away behind it.
+                self.isFlashcardComposerOpen = false
+                UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
+                    self.flashcardComposer.isHidden = true
+                    self.flashcardComposer.alpha = 0
+                    self.contentStack.layoutIfNeeded()
+                    self.superview?.layoutIfNeeded()
+                }
+                self.saveDraft(item, toFolderID: folderID)
+            }
+        )
     }
 
     private func promptNewFolder(for draft: SavedVocabularyItem) {
@@ -2964,7 +3184,8 @@ final class WordDictionaryDetailView: UIView {
         glyphView: UIImageView,
         symbolName: String,
         glyphPointSize: CGFloat,
-        accessibilityLabel: String
+        accessibilityLabel: String,
+        size: CGFloat = audioButtonSize
     ) {
         var config = UIButton.Configuration.glass()
         config.cornerStyle = .capsule
@@ -2979,8 +3200,8 @@ final class WordDictionaryDetailView: UIView {
         button.addSubview(glyphView)
 
         NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: audioButtonSize),
-            button.heightAnchor.constraint(equalToConstant: audioButtonSize),
+            button.widthAnchor.constraint(equalToConstant: size),
+            button.heightAnchor.constraint(equalToConstant: size),
             glyphView.centerXAnchor.constraint(equalTo: button.centerXAnchor),
             glyphView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             glyphView.widthAnchor.constraint(equalToConstant: glyphPointSize + 6),

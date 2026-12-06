@@ -61,10 +61,36 @@ enum WhatsNewFlowPresenter {
             from: presenter,
             release: release,
             version: current,
-            quotes: changelog.reviewQuotes,
+            quotes: changelog.reviewQuotes.isEmpty ? previewSampleQuotes : changelog.reviewQuotes,
             isPreview: true
         )
     }
+
+    /// Made-up quotes so the Playground preview shows the quotes row layout.
+    /// DEBUG only — never move these into whats_new.json or ship them.
+    private static let previewSampleQuotes: [WhatsNewChangelog.ReviewQuote] = [
+        WhatsNewChangelog.ReviewQuote(
+            title: "Finally understanding real conversations",
+            body: "The clips are short enough to replay a dozen times, and the word taps mean I never lose momentum looking things up.",
+            author: "Sample reviewer",
+            source: "Preview",
+            rating: 5
+        ),
+        WhatsNewChangelog.ReviewQuote(
+            title: "My daily commute habit",
+            body: "Ten minutes of dialogues on the train and I'm catching phrases in anime I used to miss completely.",
+            author: "Sample reviewer",
+            source: "Preview",
+            rating: 5
+        ),
+        WhatsNewChangelog.ReviewQuote(
+            title: nil,
+            body: "Listening first before reading made everything click. Love the karaoke-style highlighting.",
+            author: "Sample reviewer",
+            source: "Preview",
+            rating: 4
+        ),
+    ]
     #endif
 
     private static func present(

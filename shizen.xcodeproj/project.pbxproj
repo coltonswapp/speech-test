@@ -11,6 +11,7 @@
 		1F27064997E32C67FB393CE8 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 6EC826A41931DC31CC8F70BA /* FirebaseAuth */; };
 		520FC549F08F0DFFA057A2A8 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = BA7462F3C516C97314BD16A9 /* FirebaseFirestore */; };
 		96B1B772760642EBA3E40B27 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = C1F1E933719E4FA8BB13297B /* GoogleSignIn */; };
+		A1C0FFEE00000000000000B1 /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0FFEE00000000000000A2 /* RevenueCat */; };
 		E0280E61B483C508E50D95EF /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 093C795C8903F27CFA80A5E8 /* FirebaseCore */; };
 		E2B30EEFB9DE6323A7DDE40B /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 468E9C688A1B2A4522D94F84 /* FirebaseAnalytics */; };
 		F5505821A52E6FCD356402B5 /* Toast in Frameworks */ = {isa = PBXBuildFile; productRef = EBDB22F398BA7F1B9E709168 /* Toast */; };
@@ -86,6 +87,7 @@
 				96B1B772760642EBA3E40B27 /* GoogleSignIn in Frameworks */,
 				F5505821A52E6FCD356402B5 /* Toast in Frameworks */,
 				F6PH00102FPOSTHOG010 /* PostHog in Frameworks */,
+				A1C0FFEE00000000000000B1 /* RevenueCat in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -168,6 +170,7 @@
 				C1F1E933719E4FA8BB13297B /* GoogleSignIn */,
 				EBDB22F398BA7F1B9E709168 /* Toast */,
 				F6PH00022FPOSTHOG002 /* PostHog */,
+				A1C0FFEE00000000000000A2 /* RevenueCat */,
 			);
 			productName = shizen;
 			productReference = F6DE0F8F2F957A7A00FFF406 /* shizen.app */;
@@ -204,6 +207,7 @@
 				5B2C880540C9F0950AC0CBFC /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 				A83E8D4506493F86DAA1F5E4 /* XCRemoteSwiftPackageReference "toast-swift" */,
 				F6PH00012FPOSTHOG001 /* XCRemoteSwiftPackageReference "posthog-ios" */,
+				A1C0FFEE00000000000000A1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */,
 				F6AA00012F957A880FFF001 /* XCLocalSwiftPackageReference "TTSCore" */,
 				F6IK00012FINTERACT001 /* XCLocalSwiftPackageReference "InteractionKit" */,
 				F6FBK0012FCSFBKIT0001 /* XCLocalSwiftPackageReference "../CSFeedbackKit" */,
@@ -538,6 +542,14 @@
 				minimumVersion = 10.0.0;
 			};
 		};
+		A1C0FFEE00000000000000A1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/RevenueCat/purchases-ios-spm.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.107.0;
+			};
+		};
 		A83E8D4506493F86DAA1F5E4 /* XCRemoteSwiftPackageReference "toast-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/BastiaanJansen/toast-swift";
@@ -592,6 +604,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 191AD9F6F922007EEF22F274 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseAuth;
+		};
+		A1C0FFEE00000000000000A2 /* RevenueCat */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1C0FFEE00000000000000A1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */;
+			productName = RevenueCat;
 		};
 		BA7462F3C516C97314BD16A9 /* FirebaseFirestore */ = {
 			isa = XCSwiftPackageProductDependency;

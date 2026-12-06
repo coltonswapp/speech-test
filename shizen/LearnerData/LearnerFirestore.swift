@@ -7,6 +7,7 @@ enum LearnerFirestore {
     static let progressKanaHiragana = "kanaHiragana"
     static let progressKanaKatakana = "kanaKatakana"
     static let progressGrammar = "grammar"
+    static let progressVocabReview = "vocabReview"
 
     private static let logger = Logger(subsystem: "com.swappfunc.shizen", category: "LearnerFirestore")
     private static var didConfigure = false

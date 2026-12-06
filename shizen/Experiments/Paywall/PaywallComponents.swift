@@ -560,6 +560,120 @@ func makePaywallTokenHighlight(_ text: String, font: UIFont, traitCollection: UI
     return NSAttributedString(attachment: attachment)
 }
 
+// MARK: - Rotating token highlight
+
+/// The token-highlight pill on its own line, with its word rolling up and out every
+/// `interval` as the next one slides in from below. The pill's width springs to fit each word,
+/// its fill steps through `colors`, and a light tap plays on each change. Call `startRotating()` once on screen and `stopRotating()` when leaving. With Reduce Motion
+/// on, it stays on the first word.
+final class PaywallRotatingTokenView: UIView {
+    private let words: [String]
+    private let colors: [UIColor]
+    private let font: UIFont
+    private let interval: TimeInterval
+    private let hPad: CGFloat
+    private let vPad: CGFloat = 2
+    private let pill = UIView()
+    private var label: UILabel
+    private var index = 0
+    private var timer: Timer?
+    private let haptic = UIImpactFeedbackGenerator(style: .light)
+
+    private var lineHeight: CGFloat { ceil(font.ascender - font.descender + vPad * 2) }
+
+    init(words: [String], colors: [UIColor] = [.systemBlue], font: UIFont, interval: TimeInterval = 2) {
+        precondition(!words.isEmpty && !colors.isEmpty)
+        self.words = words
+        self.colors = colors
+        self.font = font
+        self.interval = interval
+        hPad = (font.pointSize * 0.14).rounded()
+        label = UILabel()
+        super.init(frame: .zero)
+
+        // Same proportions as the scrub pill: soft corners, never a full capsule.
+        pill.backgroundColor = colors[0]
+        pill.layer.cornerRadius = min(font.pointSize * 0.2, lineHeight * 0.45)
+        pill.layer.cornerCurve = .continuous
+        pill.clipsToBounds = true
+        addSubview(pill)
+
+        label = makeLabel(words[0])
+        pill.addSubview(label)
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: lineHeight)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        pill.frame = CGRect(x: 0, y: 0, width: pillWidth(for: label), height: lineHeight)
+        label.frame = labelFrame(for: label, y: vPad)
+    }
+
+    func startRotating() {
+        guard timer == nil, words.count > 1, !UIAccessibility.isReduceMotionEnabled else { return }
+        haptic.prepare()
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            self?.advance()
+        }
+    }
+
+    func stopRotating() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func advance() {
+        index = (index + 1) % words.count
+        let outgoing = label
+        let incoming = makeLabel(words[index])
+        incoming.frame = labelFrame(for: incoming, y: lineHeight)
+        pill.addSubview(incoming)
+        label = incoming
+        haptic.impactOccurred()
+        haptic.prepare()
+
+        UIView.animate(
+            withDuration: 0.55,
+            delay: 0,
+            usingSpringWithDamping: 0.82,
+            initialSpringVelocity: 0,
+            options: [.beginFromCurrentState, .allowUserInteraction]
+        ) {
+            outgoing.frame = self.labelFrame(for: outgoing, y: -self.lineHeight)
+            outgoing.alpha = 0
+            incoming.frame = self.labelFrame(for: incoming, y: self.vPad)
+            self.pill.frame.size.width = self.pillWidth(for: incoming)
+            self.pill.backgroundColor = self.colors[self.index % self.colors.count]
+        } completion: { _ in
+            outgoing.removeFromSuperview()
+        }
+    }
+
+    private func makeLabel(_ text: String) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = font
+        label.textColor = .white
+        return label
+    }
+
+    private func labelFrame(for label: UILabel, y: CGFloat) -> CGRect {
+        CGRect(x: hPad, y: y, width: ceil(label.intrinsicContentSize.width), height: lineHeight - vPad * 2)
+    }
+
+    private func pillWidth(for label: UILabel) -> CGFloat {
+        min(ceil(label.intrinsicContentSize.width) + hPad * 2, bounds.width)
+    }
+}
+
 // MARK: - Feature row
 
 enum PaywallFeatureRowStyle {

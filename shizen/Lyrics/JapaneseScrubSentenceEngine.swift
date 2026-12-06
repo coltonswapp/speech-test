@@ -169,7 +169,8 @@ extension LyricsInsetUnderlineTextView {
             accentColor: accentColor,
             applyRuby: showsFurigana
                 ? { JapaneseFuriganaBuilder.applyFurigana(to: $0, text: $1, font: $2) }
-                : nil
+                : nil,
+            preservesTokenBoundaries: true
         )
     }
 }

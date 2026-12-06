@@ -196,13 +196,13 @@ final class DialogueHomeViewController: UIViewController, MainTabScrollable {
     }
 }
 
-// MARK: - Daily Dialogue card
+// MARK: - Daily habit card
 
-/// "Daily Dialogue" card: title/subtitle, GitHub-contribution style consistency
-/// grid, and a Start button that launches today's scenario. Built from two
-/// vertical stacks (text column, grid column) inside a horizontal stack, plus
-/// the button below — plain UIStackView layout, no custom width math.
-final class DailyDialogueCardView: UIView {
+/// Daily habit card (Practice home's Daily Review): title/subtitle, GitHub-contribution
+/// style consistency grid, and a Start button. Built from two vertical stacks
+/// (text column, grid column) inside a horizontal stack, plus the button below —
+/// plain UIStackView layout, no custom width math.
+final class DailyHabitCardView: UIView {
 
     var onStartTapped: (() -> Void)?
 
@@ -336,6 +336,20 @@ final class DailyDialogueCardView: UIView {
     func configure(dayKeys: [String], completedCounts: [String: Int]) {
         gridView.dayKeys = dayKeys
         gridView.completedCounts = completedCounts
+    }
+
+    /// Plays the grid's celebratory ripple outward from `dayKey` (usually today).
+    func playGridRipple(from dayKey: String) {
+        gridView.playRipple(from: dayKey)
+    }
+
+    func configure(title: String, subtitle: String, buttonTitle: String, buttonEnabled: Bool) {
+        titleLabel.text = title
+        subtitleLabel.text = subtitle
+        var config = startButton.configuration ?? .filled()
+        config.title = buttonTitle
+        startButton.configuration = config
+        startButton.isEnabled = buttonEnabled
     }
 }
 

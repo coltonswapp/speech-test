@@ -2,7 +2,8 @@
 //  SavedVocabularyListViewController.swift
 //  shizen
 //
-//  Words in a saved-vocabulary folder. Flashcards are a top-right option.
+//  Words in a saved-vocabulary folder, with a pinned yellow Review CTA and a
+//  lighter "Practice recall" action underneath.
 //
 
 import UIKit
@@ -25,12 +26,9 @@ final class SavedVocabularyListViewController: UIViewController {
         return label
     }()
 
-    private lazy var flashcardsButton = UIBarButtonItem(
-        image: UIImage(systemName: "rectangle.stack"),
-        style: .plain,
-        target: self,
-        action: #selector(openFlashcards)
-    )
+    private let actionBar = UIView()
+    private let reviewButton = PrimaryButton()
+    private let recallButton = UIButton(type: .system)
 
     init(folderID: String = SavedVocabularyStore.inboxID) {
         self.folderID = folderID
@@ -50,9 +48,8 @@ final class SavedVocabularyListViewController: UIViewController {
         title = SavedVocabularyStore.shared.folder(id: folderID)?.name ?? "Saved vocabulary"
         view.backgroundColor = ExperimentPalette.pageBackground
         navigationItem.largeTitleDisplayMode = .never
-        flashcardsButton.accessibilityLabel = "Flashcards"
-        navigationItem.rightBarButtonItem = flashcardsButton
 
+        setupActionBar()
         setupTableView()
         observeStore()
         reloadItems()
@@ -83,8 +80,51 @@ final class SavedVocabularyListViewController: UIViewController {
             tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.bottomAnchor.constraint(equalTo: actionBar.topAnchor),
         ])
+    }
+
+    /// Pinned under the list: yellow Review (graded folder session) and a plain-text
+    /// "Practice recall" (ungraded, meaning → Japanese) for the same folder.
+    private func setupActionBar() {
+        actionBar.translatesAutoresizingMaskIntoConstraints = false
+        actionBar.backgroundColor = ExperimentPalette.pageBackground
+
+        reviewButton.primaryStyle = .yellow
+        reviewButton.setTitle("Review", for: .normal)
+        reviewButton.addAction(UIAction { [weak self] _ in self?.openReview() }, for: .touchUpInside)
+
+        var recall = UIButton.Configuration.plain()
+        recall.title = "Practice recall"
+        recall.baseForegroundColor = .secondaryLabel
+        recall.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = .systemFont(ofSize: 15, weight: .semibold)
+            return outgoing
+        }
+        recallButton.configuration = recall
+        recallButton.accessibilityHint = "See the meaning and say the Japanese. Doesn't change your review schedule."
+        recallButton.addAction(UIAction { [weak self] _ in self?.openRecall() }, for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [reviewButton, recallButton])
+        stack.axis = .vertical
+        stack.spacing = 4
+        stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        actionBar.addSubview(stack)
+        view.addSubview(actionBar)
+
+        let inset = PrimaryButton.horizontalInset
+        NSLayoutConstraint.activate([
+            actionBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            actionBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            actionBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            stack.topAnchor.constraint(equalTo: actionBar.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -4),
+            reviewButton.heightAnchor.constraint(equalToConstant: PrimaryButton.preferredHeight),
+            recallButton.heightAnchor.constraint(equalToConstant: 40),
+        ] + ContentColumn.horizontalConstraints(for: stack, in: actionBar, inset: inset))
     }
 
     private func observeStore() {
@@ -104,16 +144,26 @@ final class SavedVocabularyListViewController: UIViewController {
         title = SavedVocabularyStore.shared.folder(id: folderID)?.name ?? "Saved vocabulary"
         items = SavedVocabularyStore.shared.items(inFolderID: folderID)
         emptyView.isHidden = !items.isEmpty
-        flashcardsButton.isEnabled = !items.isEmpty
+        actionBar.isHidden = items.isEmpty
         tableView.reloadData()
     }
 
-    @objc private func openFlashcards() {
-        let cards = items.map(\.flashcard)
-        guard !cards.isEmpty else { return }
+    private func openReview() {
+        guard !items.isEmpty else { return }
         let flashcards = FlashcardExperimentViewController(
             title: title ?? "Flashcards",
-            cards: cards
+            mode: .folder(id: folderID)
+        )
+        navigationController?.pushViewController(flashcards, animated: true)
+    }
+
+    private func openRecall() {
+        guard !items.isEmpty else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let flashcards = FlashcardExperimentViewController(
+            title: title ?? "Practice",
+            mode: .practice(folderID: folderID),
+            practiceDirection: .recall
         )
         navigationController?.pushViewController(flashcards, animated: true)
     }

@@ -59,6 +59,8 @@ struct WhatsNewChangelog: Decodable {
         var body: String
         var author: String
         var source: String?
+        /// 1–5 stars shown on the card; omit to hide the stars.
+        var rating: Int?
     }
 
     static func load(from bundle: Bundle = .main) -> WhatsNewChangelog {

@@ -7,9 +7,17 @@ enum LearnerFirestore {
     static let progressKanaHiragana = "kanaHiragana"
     static let progressKanaKatakana = "kanaKatakana"
     static let progressGrammar = "grammar"
+    static let progressVocabReview = "vocabReview"
 
     private static let logger = Logger(subsystem: "com.swappfunc.shizen", category: "LearnerFirestore")
     private static var didConfigure = false
+
+    /// Set while an account deletion runs, so listeners that see their documents vanish
+    /// (the vocab inbox, progress shells) don't write them back before the Auth user is gone.
+    static var isPausedForAccountDeletion = false
+
+    /// Subcollections of `users/{uid}`. Clients can't list collections, so this is the full set.
+    private static let userSubcollections = ["progress", "folders", "savedClips"]
 
     /// Call once, immediately after `FirebaseApp.configure()`, before any other Firestore use.
     static func configure() {
@@ -44,6 +52,7 @@ enum LearnerFirestore {
     }
 
     static func commit(_ data: [String: Any], to document: DocumentReference, merge: Bool = true) {
+        guard !isPausedForAccountDeletion else { return }
         document.setData(data, merge: merge) { error in
             guard let error else { return }
             let message = error.localizedDescription
@@ -55,12 +64,37 @@ enum LearnerFirestore {
 
     /// Field updates. Dotted string keys and `FieldPath` segments nest; `setData` does not.
     static func update(_ data: [AnyHashable: Any], on document: DocumentReference) {
+        guard !isPausedForAccountDeletion else { return }
         document.updateData(data) { error in
             guard let error else { return }
             let message = error.localizedDescription
             Task { @MainActor in
                 logger.error("Learner update failed: \(message, privacy: .public)")
             }
+        }
+    }
+
+    /// Deletes every document under `users/{uid}`, then `users/{uid}` itself. Lists from the server,
+    /// so it fails rather than hangs when offline, and doesn't miss documents the cache never saw.
+    /// Deleting a missing document succeeds. Run while signed in as `uid`.
+    static func deleteUserData(uid: String) async throws {
+        let db = Firestore.firestore()
+        let user = db.collection("users").document(uid)
+        var refs: [DocumentReference] = []
+        for name in userSubcollections {
+            let snapshot = try await user.collection(name).getDocuments(source: .server)
+            refs += snapshot.documents.map(\.reference)
+        }
+        refs.append(user)
+        // A batch holds at most 500 writes.
+        var start = 0
+        while start < refs.count {
+            let batch = db.batch()
+            for ref in refs[start..<min(start + 450, refs.count)] {
+                batch.deleteDocument(ref)
+            }
+            try await batch.commit()
+            start += 450
         }
     }
 

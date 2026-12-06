@@ -166,10 +166,18 @@ enum ClipLinkOpener {
         }
     }
 
-    private static func player(clipID: String, preview: ClipSummary?) -> ClipPlayerViewController {
-        let player = ClipPlayerViewController(clipID: clipID, preview: preview)
-        player.analyticsSource = ClipAnalytics.deepLink
-        return player
+    /// Without Pro, only the free clip of the week plays; opening it here spends the allowance.
+    private static func player(clipID: String, preview: ClipSummary?) -> UIViewController {
+        let makePlayer = {
+            let player = ClipPlayerViewController(clipID: clipID, preview: preview)
+            player.analyticsSource = ClipAnalytics.deepLink
+            return player
+        }
+        guard FreeClipAllowance.canPlay(clipID) else {
+            return ProLockedClipViewController(makeContent: makePlayer)
+        }
+        FreeClipAllowance.grant(clipID)
+        return makePlayer()
     }
 
     /// A `shizen://` link opened from outside the app: shows the clip full screen

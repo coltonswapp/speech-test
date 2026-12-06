@@ -7,6 +7,7 @@ struct IntroPage: View {
     static let cardWHRatio: CGFloat = 1.77
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var activeCard: LandingCard? = landingCards.first
     @State private var scrollPosition: ScrollPosition = .init()
@@ -22,8 +23,9 @@ struct IntroPage: View {
     var onLogin: () -> Void
     var onSignUp: () -> Void
     var revealsAuthOnGetStarted: Bool
-    /// The production splash: Continue with Apple is the only way in.
-    var appleSignInOnly: Bool
+    /// The production splash: Apple and Google only, no separate Sign up button. Google stays
+    /// so accounts created with it can still sign back in.
+    var hidesSignUp: Bool
 
     init(
         onGetStarted: @escaping () -> Void,
@@ -31,14 +33,14 @@ struct IntroPage: View {
         onLogin: @escaping () -> Void = {},
         onSignUp: @escaping () -> Void = {},
         revealsAuthOnGetStarted: Bool = true,
-        appleSignInOnly: Bool = false
+        hidesSignUp: Bool = false
     ) {
         self.onGetStarted = onGetStarted
         self.onAppleSignIn = onAppleSignIn
         self.onLogin = onLogin
         self.onSignUp = onSignUp
         self.revealsAuthOnGetStarted = revealsAuthOnGetStarted
-        self.appleSignInOnly = appleSignInOnly
+        self.hidesSignUp = hidesSignUp
     }
 
     var body: some View {
@@ -150,19 +152,19 @@ struct IntroPage: View {
                                 .background(.black, in: .capsule)
                             }
 
-                            if !appleSignInOnly {
-                                Button {
-                                    onLogin()
-                                } label: {
-                                    Text("Continue with Google")
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(.black)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 14)
-                                        .frame(height: 55)
-                                        .background(.white, in: .capsule)
-                                }
+                            Button {
+                                onLogin()
+                            } label: {
+                                Text("Continue with Google")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.black)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .frame(height: 55)
+                                    .background(.white, in: .capsule)
+                            }
 
+                            if !hidesSignUp {
                                 Button {
                                     onSignUp()
                                 } label: {
@@ -179,6 +181,7 @@ struct IntroPage: View {
                                 }
                             }
                         }
+                        .frame(maxWidth: columnMaxWidth)
                         .padding(.horizontal, 24)
                         .padding(.bottom)
                         .opacity(showAuthButtons ? 1 : 0)
@@ -205,6 +208,11 @@ struct IntroPage: View {
                 titleProgress = 1
             }
         }
+    }
+
+    /// Regular width caps the sign-in buttons; the carousel and ambient background stay full-bleed.
+    private var columnMaxWidth: CGFloat {
+        horizontalSizeClass == .regular ? ContentColumn.onboardingWidth : .infinity
     }
 
     private var contentSpacing: CGFloat {

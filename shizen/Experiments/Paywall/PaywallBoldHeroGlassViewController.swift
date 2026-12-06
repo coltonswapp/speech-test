@@ -29,6 +29,8 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
     private let carousel = PaywallFeatureCarouselView()
     private var tiles: [PaywallPlanTile] = []
     private let finePrint = UILabel()
+    /// The compact headline's rolling accent word.
+    private var accentRotator: PaywallRotatingTokenView?
     private let headlineStyle: Headline
     private let showsClose: Bool
 
@@ -36,11 +38,17 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         headlineStyle == .compact ? "bold_hero_glass_compact" : nil
     }
 
-    init(provider: PaywallProviding, headline: Headline = .hero, showsColorBlobs: Bool = true, showsClose: Bool = true) {
+    init(
+        provider: PaywallProviding,
+        placement: String? = "onboarding",
+        headline: Headline = .hero,
+        showsColorBlobs: Bool = true,
+        showsClose: Bool = true
+    ) {
         headlineStyle = headline
         self.showsClose = showsClose
         backdrop = showsColorBlobs ? BrandBlobBackdrop() : nil
-        super.init(provider: provider)
+        super.init(provider: provider, placement: placement)
     }
 
     required init?(coder: NSCoder) {
@@ -53,7 +61,11 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         backdrop?.translatesAutoresizingMaskIntoConstraints = false
         if let backdrop { view.addSubview(backdrop) }
         let grid = PaywallGridView()
-        grid.lineColor = UIColor.label.withAlphaComponent(0.06)
+        // Dark mode needs a stronger line to read at all against the near-black page.
+        grid.lineColor = paywallDynamicColor(
+            light: UIColor.black.withAlphaComponent(0.06),
+            dark: UIColor.white.withAlphaComponent(0.11)
+        )
         grid.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(grid)
         for layer in [backdrop, grid].compactMap({ $0 }) {
@@ -70,12 +82,12 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         backdrop?.startDrifting()
-        carousel.startAutoAdvance()
+        accentRotator?.startRotating()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        carousel.stopAutoAdvance()
+        accentRotator?.stopRotating()
     }
 
     override func render(_ offering: PaywallOffering) {
@@ -117,6 +129,8 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
 
         installScrollLayout(content: content, footer: footer, horizontalInset: 20, topInset: 64)
         installTopBar(tint: .label, showsClose: showsClose, showsRestore: false)
+        // The offering can arrive after viewDidAppear.
+        if isOnScreen { accentRotator?.startRotating() }
     }
 
     override func selectedPackageDidChange(animated: Bool) {
@@ -125,34 +139,33 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         finePrint.text = PaywallCopy.finePrint(for: selectedPackage)
     }
 
-    /// Title text with its accent in the selected-token pill from sentence scrub.
-    private func makeHeadline(_ offering: PaywallOffering) -> UILabel {
-        let headline = UILabel()
-        headline.numberOfLines = 0
-        let font: UIFont
-        let text: NSMutableAttributedString
-        let accent: String
+    private static let defaultAccents = ["conversation", "Japanese", "日本語", "culture", "listening"]
+
+    /// Hero: title text with its accent in the selected-token pill from sentence scrub.
+    /// Compact: the title on its own, then the pill on the next line rolling through accents.
+    private func makeHeadline(_ offering: PaywallOffering) -> UIView {
         switch headlineStyle {
         case .hero:
-            // Tight leading so the three big lines read as one block.
-            let leading = NSMutableParagraphStyle()
-            leading.lineHeightMultiple = 0.8
-            font = .systemFont(ofSize: 50, weight: .heavy)
-            text = NSMutableAttributedString(
-                string: offering.string("title", default: "Hear\nJapanese\n"),
-                attributes: [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: leading]
-            )
-            accent = offering.string("titleAccent", default: "for real")
-            headline.adjustsFontSizeToFitWidth = true
-            headline.minimumScaleFactor = 0.6
+            return makeHeroHeadline(offering)
         case .compact:
-            font = .systemFont(ofSize: 34, weight: .heavy)
-            text = NSMutableAttributedString(
-                string: offering.string("title", default: "Immerse yourself in "),
-                attributes: [.font: font, .foregroundColor: UIColor.label]
-            )
-            accent = offering.string("titleAccent", default: "conversation")
+            return makeCompactHeadline(offering)
         }
+    }
+
+    private func makeHeroHeadline(_ offering: PaywallOffering) -> UILabel {
+        let headline = UILabel()
+        headline.numberOfLines = 0
+        // Tight leading so the three big lines read as one block.
+        let leading = NSMutableParagraphStyle()
+        leading.lineHeightMultiple = 0.8
+        let font = UIFont.systemFont(ofSize: 50, weight: .heavy)
+        let text = NSMutableAttributedString(
+            string: offering.string("title", default: "Hear\nJapanese\n"),
+            attributes: [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: leading]
+        )
+        let accent = offering.string("titleAccent", default: "for real")
+        headline.adjustsFontSizeToFitWidth = true
+        headline.minimumScaleFactor = 0.6
         // The pill keeps normal leading so it clears the descenders above it.
         let pill = NSMutableAttributedString(attributedString: makePaywallTokenHighlight(accent, font: font, traitCollection: traitCollection))
         pill.addAttribute(.paragraphStyle, value: NSParagraphStyle.default, range: NSRange(location: 0, length: pill.length))
@@ -160,5 +173,38 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         headline.attributedText = text
         headline.accessibilityLabel = text.string.replacingOccurrences(of: "\u{FFFC}", with: accent)
         return headline
+    }
+
+    private func makeCompactHeadline(_ offering: PaywallOffering) -> UIView {
+        let font = UIFont.systemFont(ofSize: 34, weight: .heavy)
+        let title = UILabel()
+        title.numberOfLines = 0
+        title.font = font
+        title.textColor = .label
+        title.text = offering.string("title", default: "Immerse yourself in").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let accents = compactAccents(offering)
+        // The carousel's feature tints, starting on blue so the first word matches the old pill.
+        let tints = PaywallCopy.features.map(\.tint)
+        let start = tints.firstIndex(of: .systemBlue) ?? 0
+        let rotator = PaywallRotatingTokenView(words: accents, colors: Array(tints[start...] + tints[..<start]), font: font)
+        accentRotator?.stopRotating()
+        accentRotator = rotator
+        title.accessibilityLabel = "\(title.text ?? "") \(accents[0])"
+
+        let stack = UIStackView(arrangedSubviews: [title, rotator])
+        stack.axis = .vertical
+        stack.spacing = 2
+        return stack
+    }
+
+    /// `titleAccents` metadata (comma-separated) wins. A lone `titleAccent` leads the defaults.
+    private func compactAccents(_ offering: PaywallOffering) -> [String] {
+        if let list = offering.metadata["titleAccents"] {
+            let words = list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if !words.isEmpty { return words }
+        }
+        guard let lead = offering.metadata["titleAccent"] else { return Self.defaultAccents }
+        return [lead] + Self.defaultAccents.filter { $0 != lead }
     }
 }

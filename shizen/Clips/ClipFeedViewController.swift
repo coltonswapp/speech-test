@@ -23,30 +23,54 @@ import UIKit
 /// The server feed is shuffled by a seed picked per feed, so every launch
 /// opens on different clips, and clips this device has already watched
 /// (`ClipSeenStore`) are held back until the unwatched ones run out.
+///
+/// With a `feedLevel` (`ClipFeedLevel`), the feed runs in stages: unwatched clips
+/// at that level, then one level harder, then the watched ones from both, then
+/// every other level. Each stage is its own server list (`?jlpt=`), same seed.
 @MainActor
 private final class ClipFeedSource {
     /// Clips per server request. Enough that a mostly-watched catalog (whose
     /// pages are mostly held back) takes a few requests, not dozens.
     private static let pageSize = 25
 
+    /// One server list: `jlpt` = exactly that level, nil = every level.
+    /// `flushesBacklog`: watched clips held back so far follow once it ends.
+    private struct Stage {
+        let jlpt: Int?
+        let flushesBacklog: Bool
+    }
+
     private let learnerLevel: Int?
     private let shuffleSeed = String(UInt64.random(in: .min ... .max), radix: 36)
+    private var stages: [Stage]
     private var buffer: [ClipSummary] = []
     /// Already-watched clips, in feed order, shown after everything else.
     private var watchedBacklog: [ClipSummary] = []
     private var cursor: String?
-    private var reachedEnd = false
     private var fetchedIDs = Set<String>()
 
-    init(learnerLevel: Int?) {
+    private var reachedEnd: Bool { stages.isEmpty }
+
+    /// `learnerLevel`: that level or easier (debug list). `feedLevel`: the staged
+    /// feed above (main tab).
+    init(learnerLevel: Int?, feedLevel: Int? = nil) {
         self.learnerLevel = learnerLevel
+        if let feedLevel {
+            stages = [
+                Stage(jlpt: feedLevel, flushesBacklog: false),
+                Stage(jlpt: ClipFeedLevel.nextLevel(after: feedLevel), flushesBacklog: true),
+                Stage(jlpt: nil, flushesBacklog: true),
+            ]
+        } else {
+            stages = [Stage(jlpt: nil, flushesBacklog: true)]
+        }
     }
 
     /// A fixed set of clips (e.g. every clip from one video), in the order given.
     init(clips: [ClipSummary]) {
         learnerLevel = nil
+        stages = []
         buffer = clips
-        reachedEnd = true
         isFixedList = true
     }
 
@@ -56,15 +80,17 @@ private final class ClipFeedSource {
     var hasMore: Bool { !buffer.isEmpty || !reachedEnd }
 
     func nextBatch(count: Int) async throws -> [ClipSummary] {
-        while buffer.count < count, !reachedEnd {
+        while buffer.count < count, let stage = stages.first {
             let page = try await ContentCMSClient.fetchClipPage(
                 learnerLevel: learnerLevel,
+                jlptLevel: stage.jlpt,
                 feedOnly: true,
                 shuffleSeed: shuffleSeed,
                 limit: Self.pageSize,
                 cursor: cursor
             )
-            // A clip re-saved between pages can't show up twice.
+            // A clip re-saved between pages, or already served by an earlier stage,
+            // can't show up twice.
             for clip in page.clips where fetchedIDs.insert(clip.clipID).inserted {
                 if ClipSeenStore.contains(clip.clipID) {
                     watchedBacklog.append(clip)
@@ -73,10 +99,15 @@ private final class ClipFeedSource {
                 }
             }
             cursor = page.nextCursor
-            reachedEnd = page.nextCursor == nil
-            if reachedEnd {
-                buffer.append(contentsOf: watchedBacklog)
-                watchedBacklog = []
+            if page.nextCursor == nil {
+                stages.removeFirst()
+                if stage.flushesBacklog {
+                    buffer.append(contentsOf: watchedBacklog)
+                    watchedBacklog = []
+                }
+                #if DEBUG
+                print("[ClipFeed] stage jlpt=\(stage.jlpt.map(String.init) ?? "all") done, \(buffer.count) queued")
+                #endif
             }
         }
         let batch = Array(buffer.prefix(count))
@@ -118,8 +149,12 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
     /// Stand-ins for pages without a live player, so inner scroll views line up with page indices.
     private var placeholders: [Int: UIScrollView] = [:]
     private var coordinator: NestedVerticalScrollHandoffCoordinator?
-    /// The page after the last clip, once the source has run dry.
-    private var endPage: ClipFeedEndPage?
+    /// The page after the last clip: `ClipFeedEndPage` once the source has run dry, or
+    /// `ProUpsellPage` after the free clip of the week without Pro.
+    private var endPage: UIScrollView?
+    /// Fetched while locked and held back; they join the feed if the viewer upgrades.
+    private var heldClips: [ClipSummary] = []
+    private var isLocked: Bool { !ProGate.isUnlocked }
     /// Clips, plus the end page when it's showing.
     private var pageCount: Int { clips.count + (endPage == nil ? 0 : 1) }
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -145,8 +180,9 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
     /// The current clip's options menu, for a host that shows it in its own navigation bar.
     var currentClipMenu: UIMenu? { pages[currentIndex]?.navigationMenuItem?.menu }
 
-    init(learnerLevel: Int?, presentation: Presentation = .pushed) {
-        source = ClipFeedSource(learnerLevel: learnerLevel)
+    /// `feedLevel`: the main tab's level (`ClipFeedLevel`), served first; nil = every level.
+    init(learnerLevel: Int?, feedLevel: Int? = nil, presentation: Presentation = .pushed) {
+        source = ClipFeedSource(learnerLevel: learnerLevel, feedLevel: feedLevel)
         self.presentation = presentation
         super.init(nibName: nil, bundle: nil)
         title = "Feed"
@@ -214,6 +250,12 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
 
         spinner.startAnimating()
         Task { await fetchNextBatch() }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(membershipDidChange),
+            name: ProMembership.didChangeNotification,
+            object: nil
+        )
     }
 
     /// Plays the current clip when the feed comes on screen, pauses it when it leaves.
@@ -244,6 +286,8 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
             try? await Task.sleep(for: ClipSeenStore.watchedAfter)
             guard !Task.isCancelled else { return }
             ClipSeenStore.markSeen(clipID)
+            // Without Pro, a watched clip is the free one of the week (no-op with Pro or once spent).
+            FreeClipAllowance.grant(clipID)
         }
     }
 
@@ -260,33 +304,80 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
         isFetching = true
         defer { isFetching = false }
         do {
-            let batch = try await source.nextBatch(count: Self.batchSize)
+            let fetched = try await source.nextBatch(count: Self.batchSize)
             spinner.stopAnimating()
+            let batch = admit(fetched)
             guard !batch.isEmpty else {
-                if clips.isEmpty { statusLabel.text = "No aligned clips yet." }
+                if clips.isEmpty, fetched.isEmpty { statusLabel.text = "No aligned clips yet." }
                 installEndPageIfFinished()
                 return
             }
-            statusLabel.text = nil
-            let isFirstBatch = clips.isEmpty
-            clips.append(contentsOf: batch)
-            if isFirstBatch {
-                installCoordinator()
-                navigationItem.title = nil
-            }
-            syncPages()
-            installEndPageIfFinished()
-            if isFirstBatch { beginVisitIfNeeded() }
-            if isFirstBatch, isActive { pages[currentIndex]?.startPlayback() }
-            if isFirstBatch { restartWatchTimer() }
+            append(batch)
         } catch {
             spinner.stopAnimating()
             if clips.isEmpty { statusLabel.text = "Couldn’t load clips. \(error.localizedDescription)" }
         }
     }
 
+    private func append(_ batch: [ClipSummary]) {
+        statusLabel.text = nil
+        let isFirstBatch = clips.isEmpty
+        clips.append(contentsOf: batch)
+        if isFirstBatch {
+            installCoordinator()
+            navigationItem.title = nil
+        }
+        syncPages()
+        installEndPageIfFinished()
+        // The first batch, or clips landing under a viewer who was on the upsell page.
+        if isFirstBatch || (visit == nil && clips.indices.contains(currentIndex)) {
+            beginVisitIfNeeded()
+            if isActive { pages[currentIndex]?.startPlayback() }
+            restartWatchTimer()
+            if !isFirstBatch { onClipChanged?() }
+        }
+    }
+
+    /// Without Pro the feed holds one clip: this week's free one, or the first fetched while it's
+    /// unspent. Everything else waits in `heldClips`.
+    private func admit(_ fetched: [ClipSummary]) -> [ClipSummary] {
+        guard isLocked else { return fetched }
+        var allowed: [ClipSummary] = []
+        if clips.isEmpty {
+            if let grant = FreeClipAllowance.currentGrant {
+                allowed = fetched.first { $0.clipID == grant.clipID }.map { [$0] } ?? []
+            } else {
+                allowed = Array(fetched.prefix(1))
+            }
+        }
+        let allowedIDs = Set(allowed.map(\.clipID))
+        heldClips += fetched.filter { !allowedIDs.contains($0.clipID) }
+        return allowed
+    }
+
+    /// Upgraded while the feed was capped: drop the upsell and carry on with the held clips.
+    @objc private func membershipDidChange() {
+        guard ProGate.isUnlocked, endPage is ProUpsellPage else { return }
+        endPage?.removeFromSuperview()
+        endPage = nil
+        coordinator?.replaceInnerScrollViews(innerScrollViews())
+        let held = heldClips
+        heldClips = []
+        if held.isEmpty {
+            spinner.startAnimating()
+            Task { await fetchNextBatch() }
+        } else {
+            append(held)
+        }
+    }
+
     /// Keeps a clip or two ahead of the viewer.
     private func topUpIfNeeded() {
+        guard !isLocked else {
+            // Pro lapsed mid-scroll: no more clips, the upsell comes next.
+            installEndPageIfFinished()
+            return
+        }
         guard source.hasMore, clips.count - 1 - currentIndex <= Self.prefetchRemaining else { return }
         Task { await fetchNextBatch() }
     }
@@ -305,9 +396,15 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
             + [endPage].compactMap { $0 }
     }
 
-    /// Adds the end page after the last clip once there are no more to fetch.
+    /// Adds the end page after the last clip once there are no more to fetch, or the Pro
+    /// upsell once the free clip is in (alone, when this week's free clip was spent elsewhere).
     private func installEndPageIfFinished() {
-        guard endPage == nil, !clips.isEmpty, !source.hasMore else { return }
+        guard endPage == nil else { return }
+        if isLocked {
+            installUpsellPage()
+            return
+        }
+        guard !clips.isEmpty, !source.hasMore else { return }
         let endPage = ClipFeedEndPage(isFixedList: source.isFixedList, offersExplore: allowsExploring)
         endPage.onStartOver = { [weak self] in self?.returnToStart() }
         endPage.onExplore = { [weak self] in
@@ -318,6 +415,18 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
         pagerScrollView.addSubview(endPage)
         layoutPages()
         // The end page scrolls like a transcript, so pulling it down hands back to the last clip.
+        coordinator?.replaceInnerScrollViews(innerScrollViews())
+    }
+
+    private func installUpsellPage() {
+        let upsell = ProUpsellPage()
+        upsell.onUpgrade = { [weak self] in
+            guard let self else { return }
+            ProGate.presentPaywall(from: self, placement: .feedLimit)
+        }
+        endPage = upsell
+        pagerScrollView.addSubview(upsell)
+        layoutPages()
         coordinator?.replaceInnerScrollViews(innerScrollViews())
     }
 

@@ -103,6 +103,7 @@ final class SettingsViewController: UIViewController {
         case learning(LearningRow)
         case rateApp
         case website
+        case debugUnlockLessons
         case debugLink(DebugLink, subtitle: String)
     }
 
@@ -121,6 +122,7 @@ final class SettingsViewController: UIViewController {
         case katakanaChart
         case flashcards
         case savedVocabulary
+        case flashcardCreateFlow
         case lemmaResolution
         case kanaSpelling
         case kanaListenSpelling
@@ -154,12 +156,15 @@ final class SettingsViewController: UIViewController {
         case teamNote
         case teamNoteHana
         case sentenceScrub
+        case whatsNew
+        case immersionRealClips
 
         var title: String {
             switch self {
             case .onboarding: return "Auth + onboarding"
             case .listenFirstOnboarding: return "Listening-first onboarding v2"
             case .immersionOnboarding: return "Immersion-first onboarding"
+            case .immersionRealClips: return "Immersion · Real clips"
             case .textToSpeech: return "Text to Speech"
             case .kanaLearningFlow: return "Kana learning flow"
             case .kanaProgressPath: return "Kana progress path"
@@ -171,6 +176,7 @@ final class SettingsViewController: UIViewController {
             case .katakanaChart: return "Katakana chart"
             case .flashcards: return "Flashcards"
             case .savedVocabulary: return "Saved vocabulary"
+            case .flashcardCreateFlow: return "Create flashcard flow"
             case .lemmaResolution: return "Lemma resolution"
             case .kanaSpelling: return "Kana spelling"
             case .kanaListenSpelling: return "Listen & spell"
@@ -204,7 +210,8 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "Team note"
             case .teamNoteHana: return "Team note · Hana"
             case .sentenceScrub: return "Breakdown"
-            }
+            case .whatsNew: return "What's New"
+        }
         }
 
         var subtitle: String {
@@ -212,6 +219,7 @@ final class SettingsViewController: UIViewController {
             case .onboarding: return "Landing stubs · survey / slider / listening quiz · placeholder demos"
             case .listenFirstOnboarding: return "Payoff first · one shared conversation · unsquash · tap to skip · resumes"
             case .immersionOnboarding: return "Krashen pitch · lessons + clips · daily minutes · promise · paywall · welcome"
+            case .immersionRealClips: return "Just the Method 2 clips screen · level menu · no flow to click through"
             case .textToSpeech: return "Stream OpenAI TTS · sentence chunks · lyrics"
             case .kanaLearningFlow: return "Progress tiles · hiragana & katakana lessons · SRS"
             case .kanaProgressPath: return "Row-by-row hiragana lessons · SRS · chart"
@@ -223,6 +231,7 @@ final class SettingsViewController: UIViewController {
             case .katakanaChart: return "Manual-layout gojūon reference"
             case .flashcards: return "Swipe right · know it / left · review"
             case .savedVocabulary: return "Words saved from Breakdown and the dictionary"
+            case .flashcardCreateFlow: return "Card preview · pick a form · fly to the island"
             case .lemmaResolution: return "Verb forms → dictionary headword · romaji · regression check"
             case .kanaSpelling: return "Tap tiles to spell the target word"
             case .kanaListenSpelling: return "Hear the word, then spell it in kana"
@@ -256,7 +265,8 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "Pre-paywall letter from the team · Continue opens the paywalls"
             case .teamNoteHana: return "Same note told by Hana in chat bubbles · Continue opens the paywalls"
             case .sentenceScrub: return "Sentence view · この桜は何色ですか？"
-            }
+            case .whatsNew: return "Feature changelog sheet, then review invite"
+        }
         }
 
         var symbolName: String {
@@ -264,6 +274,7 @@ final class SettingsViewController: UIViewController {
             case .onboarding: return "person.crop.circle.badge.checkmark"
             case .listenFirstOnboarding: return "ear.badge.waveform"
             case .immersionOnboarding: return "play.rectangle.on.rectangle"
+            case .immersionRealClips: return "film.stack"
             case .textToSpeech: return "waveform"
             case .kanaLearningFlow: return "square.grid.2x2"
             case .kanaProgressPath: return "point.topleft.down.curvedto.point.bottomright.up"
@@ -275,6 +286,7 @@ final class SettingsViewController: UIViewController {
             case .katakanaChart: return "textformat.characters.dottedunderline"
             case .flashcards: return "rectangle.stack"
             case .savedVocabulary: return "folder.badge.plus"
+            case .flashcardCreateFlow: return "rectangle.stack.badge.plus"
             case .lemmaResolution: return "text.badge.checkmark"
             case .kanaSpelling: return "character.cursor.ibeam"
             case .kanaListenSpelling: return "ear"
@@ -308,7 +320,8 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "envelope.open"
             case .teamNoteHana: return "bubble.left.and.text.bubble.right"
             case .sentenceScrub: return "text.magnifyingglass"
-            }
+            case .whatsNew: return "sparkle"
+        }
         }
     }
 
@@ -514,6 +527,15 @@ final class SettingsViewController: UIViewController {
                 accessories: [.disclosureIndicator()]
             )
 
+        case .debugUnlockLessons:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Unlock all lessons",
+                subtitle: "Lesson path and scenes ignore locks",
+                symbolName: "lock.open",
+                accessories: [debugUnlockSwitchAccessory()]
+            )
+
         case .debugLink(let link, let subtitle):
             SettingsMenuStyle.apply(
                 to: cell,
@@ -523,6 +545,17 @@ final class SettingsViewController: UIViewController {
                 accessories: [.disclosureIndicator()]
             )
         }
+    }
+
+    private func debugUnlockSwitchAccessory() -> UICellAccessory {
+        let toggle = UISwitch()
+        toggle.onTintColor = Colors.brandYellow
+        toggle.isOn = ExperimentSettings.debugUnlockAllLessons
+        toggle.addAction(UIAction { action in
+            guard let toggle = action.sender as? UISwitch else { return }
+            ExperimentSettings.debugUnlockAllLessons = toggle.isOn
+        }, for: .valueChanged)
+        return .customView(configuration: .init(customView: toggle, placement: .trailing()))
     }
 
     private func soundsSwitchAccessory() -> UICellAccessory {
@@ -567,6 +600,7 @@ final class SettingsViewController: UIViewController {
         snapshot.appendItems([.rateApp, .website], toSection: .support)
 
         #if DEBUG
+        snapshot.appendItems([.debugUnlockLessons], toSection: .debug)
         snapshot.appendItems(
             DebugLink.allCases.map { link in
                 Item.debugLink(link, subtitle: debugLinkSubtitle(link))
@@ -727,6 +761,12 @@ final class SettingsViewController: UIViewController {
                         subtitle: "Search · filter by tag · play results as a feed",
                         symbolName: "number"
                     ),
+                    SettingsMenuItem(
+                        id: "clip-replay",
+                        title: "Clip Replay",
+                        subtitle: "TikTok stage · bubbles or clip player · record mode",
+                        symbolName: "video"
+                    ),
                 ]
             }
         case .speaking:
@@ -746,6 +786,7 @@ final class SettingsViewController: UIViewController {
                 self?.debugItems([
                     .flashcards,
                     .savedVocabulary,
+                    .flashcardCreateFlow,
                     .lemmaResolution,
                     .sentenceScrub,
                     .kanjiDecomposition,
@@ -758,9 +799,11 @@ final class SettingsViewController: UIViewController {
         case .playground:
             pushDetailList(title: link.title) { [weak self] in
                 self?.debugItems([
+                    .whatsNew,
                     .onboarding,
                     .listenFirstOnboarding,
                     .immersionOnboarding,
+                    .immersionRealClips,
                     .stageLayouts,
                     .pillField,
                     .spanHighlight,
@@ -856,7 +899,7 @@ final class SettingsViewController: UIViewController {
                 let presenter = navigationController ?? self
                 presenter.present(AuthLandingViewController.makeLoginSheet(), animated: true)
             }
-        case .sounds:
+        case .sounds, .debugUnlockLessons:
             break
         case .permissions:
             openSystemSettings()
@@ -893,6 +936,8 @@ final class SettingsViewController: UIViewController {
             navigationController?.pushViewController(ClipExplorerViewController(), animated: true)
         case "clip-link":
             navigationController?.pushViewController(ClipLinkViewController(), animated: true)
+        case "clip-replay":
+            navigationController?.pushViewController(ClipRecordingListViewController.make(), animated: true)
         default:
             guard item.id.hasPrefix("debug-"),
                   let raw = Int(item.id.dropFirst("debug-".count)),
@@ -994,6 +1039,8 @@ final class SettingsViewController: UIViewController {
             present(ListenFirstOnboardingHostController(), animated: true)
         case .immersionOnboarding:
             present(ImmersionOnboardingHostController(), animated: true)
+        case .immersionRealClips:
+            present(ImmersionClipsPlaygroundController(), animated: true)
         case .textToSpeech:
             navigationController?.pushViewController(
                 TextToSpeechExperimentViewController(),
@@ -1026,6 +1073,11 @@ final class SettingsViewController: UIViewController {
         case .savedVocabulary:
             navigationController?.pushViewController(
                 SavedVocabularyListViewController(folderID: SavedVocabularyStore.inboxID),
+                animated: true
+            )
+        case .flashcardCreateFlow:
+            navigationController?.pushViewController(
+                FlashcardCreateFlowExperimentViewController(),
                 animated: true
             )
         case .lemmaResolution:
@@ -1167,6 +1219,10 @@ final class SettingsViewController: UIViewController {
                 ),
                 animated: true
             )
+        case .whatsNew:
+            #if DEBUG
+            WhatsNewFlowPresenter.presentPreview(from: navigationController ?? self)
+            #endif
         }
     }
 

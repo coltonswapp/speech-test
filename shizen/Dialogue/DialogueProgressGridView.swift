@@ -130,6 +130,86 @@ final class DialogueProgressGridView: UIView {
         }
     }
 
+    // MARK: - Ripple
+
+    /// Overlay holding the ripple's per-square layers; replaced if a new ripple starts.
+    private var rippleContainer: CALayer?
+
+    /// Celebratory wave: each square flashes and pops, starting at `dayKey` and spreading
+    /// outward by distance. With Reduce Motion, only the origin square flashes (no scaling).
+    func playRipple(from dayKey: String) {
+        let squareSide = layoutMetrics.squareSide
+        let columns = layoutMetrics.columnCount
+        guard squareSide > 0, columns > 0, let origin = dayKeys.firstIndex(of: dayKey) else { return }
+
+        rippleContainer?.removeFromSuperlayer()
+        let container = CALayer()
+        container.frame = bounds
+        layer.addSublayer(container)
+        rippleContainer = container
+
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let spacing = layoutMetrics.spacing
+        let cornerRadius = max(squareSide * 0.22, 1)
+        let originColumn = CGFloat(origin % columns)
+        let originRow = CGFloat(origin / columns)
+        let stepDelay: CFTimeInterval = 0.055
+        let duration: CFTimeInterval = 0.55
+        let now = CACurrentMediaTime()
+        var longest: CFTimeInterval = 0
+
+        for index in dayKeys.indices {
+            let isOrigin = index == origin
+            if reduceMotion, !isOrigin { continue }
+            let column = CGFloat(index % columns)
+            let row = CGFloat(index / columns)
+            let distance = hypot(column - originColumn, row - originRow)
+            let delay = CFTimeInterval(distance) * stepDelay
+
+            let square = CALayer()
+            square.frame = CGRect(
+                x: column * (squareSide + spacing),
+                y: row * (squareSide + spacing),
+                width: squareSide,
+                height: squareSide
+            )
+            square.cornerRadius = cornerRadius
+            square.cornerCurve = .continuous
+            square.backgroundColor = DialogueProgressSquareStyle.dialogueBase.cgColor
+            square.opacity = 0
+            container.addSublayer(square)
+
+            // The wave fades as it travels so the far corner is a whisper.
+            let peak = isOrigin ? 0.95 : Float(max(0.2, 0.7 - distance * 0.08))
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, peak, 0]
+            fade.keyTimes = [0, 0.3, 1]
+
+            let group = CAAnimationGroup()
+            group.duration = duration
+            group.beginTime = now + delay
+            group.fillMode = .backwards
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            if reduceMotion {
+                group.animations = [fade]
+            } else {
+                let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+                pop.values = [1, isOrigin ? 1.35 : 1.18, 1]
+                pop.keyTimes = [0, 0.35, 1]
+                group.animations = [fade, pop]
+            }
+            square.add(group, forKey: "ripple")
+            longest = max(longest, delay + duration)
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + longest + 0.05) { [weak self, weak container] in
+            container?.removeFromSuperlayer()
+            if let self, self.rippleContainer === container {
+                self.rippleContainer = nil
+            }
+        }
+    }
+
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended, let dayKey = dayKey(at: gesture.location(in: self)) else { return }
         onSelectDay?(dayKey)

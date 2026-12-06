@@ -17,6 +17,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         FirebaseApp.configure()
         LearnerFirestore.configure()
         Analytics.configure()
+        // Before auth starts, so a restored session configures RevenueCat as that uid.
+        SubscriptionService.configure()
         AuthService.shared.start()
         // Listens from launch, so a clip's menu already knows whether it's saved.
         _ = SavedClipStore.shared

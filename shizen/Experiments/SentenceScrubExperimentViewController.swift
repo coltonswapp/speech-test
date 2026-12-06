@@ -1292,16 +1292,24 @@ private struct SentenceBreakdownVisit {
     }
 }
 
-/// Centered "pick a word" hint: a hand drifts over the line, then taps.
+/// Centered "pick a word" hint: a hand presses down, drags across, leaves a
+/// blue underline, then lifts.
 private final class SentenceScrubEmptyStateView: UIView {
     private static let pointImage = UIImage(systemName: "hand.point.up.left.fill")
-    private static let tapImage = UIImage(systemName: "hand.tap.fill")
-    private static let driftDistance: CGFloat = 14
+    /// How far the hand travels; the underline grows to the same length.
+    private static let dragDistance: CGFloat = 64
+    private static let pressedScale: CGFloat = 0.82
     /// Both hands render in this box so a symbol swap never resizes the stack.
     private static let handBoxSize: CGFloat = 48
+    /// The underline stops this far short of the hand's end point.
+    private static let underlineTrim: CGFloat = 10
+    private static let underlineHeight: CGFloat = 10
 
     private let handView = UIImageView(image: SentenceScrubEmptyStateView.pointImage)
+    private let underlineView = UIView()
+    private let stageView = UIView()
     private let messageLabel = UILabel()
+    private var underlineWidth: NSLayoutConstraint!
     private var animationTask: Task<Void, Never>?
 
     override var isHidden: Bool {
@@ -1317,9 +1325,29 @@ private final class SentenceScrubEmptyStateView: UIView {
         handView.tintColor = .tertiaryLabel
         handView.contentMode = .center
         handView.translatesAutoresizingMaskIntoConstraints = false
+
+        underlineView.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.4)
+        underlineView.layer.cornerRadius = Self.underlineHeight / 2
+        underlineView.translatesAutoresizingMaskIntoConstraints = false
+        underlineWidth = underlineView.widthAnchor.constraint(equalToConstant: 0)
+
+        // The underline's top lines up with the hand's top; it starts at the hand's left and grows rightward
+        // from its left edge; the hand is added last so it draws over the line.
+        stageView.translatesAutoresizingMaskIntoConstraints = false
+        stageView.addSubview(underlineView)
+        stageView.addSubview(handView)
+        let travel = Self.dragDistance
         NSLayoutConstraint.activate([
+            stageView.widthAnchor.constraint(equalToConstant: travel + Self.handBoxSize + 16),
+            stageView.heightAnchor.constraint(equalToConstant: Self.handBoxSize),
             handView.widthAnchor.constraint(equalToConstant: Self.handBoxSize),
             handView.heightAnchor.constraint(equalToConstant: Self.handBoxSize),
+            handView.centerXAnchor.constraint(equalTo: stageView.centerXAnchor),
+            handView.topAnchor.constraint(equalTo: stageView.topAnchor),
+            underlineView.leadingAnchor.constraint(equalTo: stageView.centerXAnchor, constant: -travel / 2),
+            underlineView.topAnchor.constraint(equalTo: handView.topAnchor),
+            underlineView.heightAnchor.constraint(equalToConstant: Self.underlineHeight),
+            underlineWidth,
         ])
 
         messageLabel.text = "Tap or drag across a word to look it up."
@@ -1329,7 +1357,7 @@ private final class SentenceScrubEmptyStateView: UIView {
         messageLabel.textAlignment = .center
         messageLabel.numberOfLines = 0
 
-        let stack = UIStackView(arrangedSubviews: [handView, messageLabel])
+        let stack = UIStackView(arrangedSubviews: [stageView, messageLabel])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
@@ -1341,6 +1369,8 @@ private final class SentenceScrubEmptyStateView: UIView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
+
+        resetPose()
 
         NotificationCenter.default.addObserver(
             self,
@@ -1363,6 +1393,23 @@ private final class SentenceScrubEmptyStateView: UIView {
         updateAnimation()
     }
 
+    /// Hand at the left end of its path, upright, no underline.
+    private func resetPose() {
+        handView.layer.removeAllAnimations()
+        handView.image = Self.pointImage
+        handView.transform = pose(x: 0, scale: 1)
+        underlineWidth.constant = 0
+        underlineView.alpha = 1
+        stageView.layoutIfNeeded()
+    }
+
+    /// Position along the drag (0...1) combined with a press scale.
+    private func pose(x progress: CGFloat, scale: CGFloat) -> CGAffineTransform {
+        let startX = -Self.dragDistance / 2
+        return CGAffineTransform(translationX: startX + progress * Self.dragDistance, y: 0)
+            .scaledBy(x: scale, y: scale)
+    }
+
     /// Loops only while on screen; Reduce Motion leaves the pointing hand still.
     private func updateAnimation() {
         let shouldRun = window != nil && !isHidden && !UIAccessibility.isReduceMotionEnabled
@@ -1377,61 +1424,67 @@ private final class SentenceScrubEmptyStateView: UIView {
         } else {
             animationTask?.cancel()
             animationTask = nil
-            handView.layer.removeAllAnimations()
-            handView.transform = .identity
-            handView.image = Self.pointImage
+            resetPose()
         }
     }
 
-    /// One continuous sway, a beat to settle, then the tap and release.
+    /// Press, drag left to right drawing the underline, lift. One keyframe pass
+    /// so the scale and translation hand off without stalling between steps.
     private func playCycle() async {
-        let d = Self.driftDistance
-        await sway(duration: 1.8) {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.3) {
-                self.handView.transform = CGAffineTransform(translationX: d, y: 0)
+        resetPose()
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled else { return }
+
+        underlineWidth.constant = Self.dragDistance - Self.underlineTrim
+        await keyframes(duration: 1.5) {
+            // Press: scale down in place.
+            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.1) {
+                self.handView.transform = self.pose(x: 0, scale: Self.pressedScale)
             }
-            UIView.addKeyframe(withRelativeStartTime: 0.3, relativeDuration: 0.45) {
-                self.handView.transform = CGAffineTransform(translationX: -d, y: 0)
+            // Drag: slide right, underline growing in step, staying pressed.
+            UIView.addKeyframe(withRelativeStartTime: 0.1, relativeDuration: 0.6) {
+                self.handView.transform = self.pose(x: 1, scale: Self.pressedScale)
+                self.stageView.layoutIfNeeded()
             }
-            UIView.addKeyframe(withRelativeStartTime: 0.75, relativeDuration: 0.25) {
-                self.handView.transform = .identity
+            // Lift: scale back to regular.
+            UIView.addKeyframe(withRelativeStartTime: 0.75, relativeDuration: 0.15) {
+                self.handView.transform = self.pose(x: 1, scale: 1)
             }
         }
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.sleep(for: .milliseconds(1000))
         guard !Task.isCancelled else { return }
 
-        // Let the symbol replace finish before pressing so the two don't fight.
-        handView.setSymbolImage(Self.tapImage!, contentTransition: .replace)
-        try? await Task.sleep(for: .milliseconds(250))
-        await animate(0.1) { self.handView.transform = CGAffineTransform(scaleX: 0.9, y: 0.9) }
-        await animate(0.2) { self.handView.transform = .identity }
-        try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled else { return }
-
-        handView.setSymbolImage(Self.pointImage!, contentTransition: .replace)
-        try? await Task.sleep(for: .milliseconds(900))
+        // Clear the underline and slide the hand home for the next pass.
+        await animate(0.4) {
+            self.underlineView.alpha = 0
+            self.handView.transform = self.pose(x: 0, scale: 1)
+        }
     }
 
-    private func sway(duration: TimeInterval, _ keyframes: @escaping () -> Void) async {
+    private func keyframes(duration: TimeInterval, _ frames: @escaping () -> Void) async {
         guard !Task.isCancelled else { return }
         await withCheckedContinuation { continuation in
             UIView.animateKeyframes(
                 withDuration: duration,
                 delay: 0,
                 options: [.calculationModeCubic, .allowUserInteraction],
-                animations: keyframes,
+                animations: frames,
                 completion: { _ in continuation.resume() }
             )
         }
     }
 
-    private func animate(_ duration: TimeInterval, _ changes: @escaping () -> Void) async {
+    private func animate(
+        _ duration: TimeInterval,
+        options: UIView.AnimationOptions = .curveEaseInOut,
+        _ changes: @escaping () -> Void
+    ) async {
         guard !Task.isCancelled else { return }
         await withCheckedContinuation { continuation in
             UIView.animate(
                 withDuration: duration,
                 delay: 0,
-                options: [.curveEaseInOut, .allowUserInteraction],
+                options: options.union(.allowUserInteraction),
                 animations: changes,
                 completion: { _ in continuation.resume() }
             )

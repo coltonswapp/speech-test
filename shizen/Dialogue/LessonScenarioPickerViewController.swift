@@ -610,7 +610,7 @@ final class LessonScenarioPickerViewController: UIViewController, UIScrollViewDe
         if index == firstIncomplete {
             return .next
         }
-        return previewsAllScenes ? .preview : .locked
+        return previewsAllScenes || ExperimentSettings.debugUnlockAllLessons ? .preview : .locked
     }
 
     private func refreshOptionsMenu() {
@@ -769,6 +769,11 @@ final class LessonScenarioPickerViewController: UIViewController, UIScrollViewDe
         guard access(for: id, in: collection) != .locked else { return }
         if let onOpenScenario {
             onOpenScenario(collection, id)
+            return
+        }
+        // Lessons stay browsable without Pro; scenes are Pro.
+        guard ProGate.isUnlocked else {
+            ProGate.presentPaywall(from: self, placement: .lessonScene)
             return
         }
         let dialogue = DialogueNestedPagingExperimentViewController(

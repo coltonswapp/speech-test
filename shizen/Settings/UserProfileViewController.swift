@@ -2,10 +2,11 @@
 //  UserProfileViewController.swift
 //  shizen
 //
-//  Signed-in account: identity, progress stats, plan, and log out.
+//  Signed-in account: identity, progress stats, plan, log out, and account deletion.
 //
 
 import UIKit
+import RevenueCat
 
 final class UserProfileViewController: UIViewController {
 
@@ -14,18 +15,21 @@ final class UserProfileViewController: UIViewController {
         case progress
         case levels
         case library
+        case study
         case membership
         case logOut
+        case deleteAccount
         case hana
 
         var title: String? {
             switch self {
             case .account: return "Account"
             case .progress: return "Progress"
-            case .levels: return "Levels"
-            case .library: return "Library"
+            case .levels: return "Listening Levels"
+            case .library: return "Clips"
+            case .study: return "Flashcards"
             case .membership: return "Membership"
-            case .logOut, .hana: return nil
+            case .logOut, .deleteAccount, .hana: return nil
             }
         }
     }
@@ -34,9 +38,12 @@ final class UserProfileViewController: UIViewController {
         case identity(title: String, subtitle: String)
         case stats(stars: Int, scenes: Int, days: Int?)
         case level(Int, completed: Int, total: Int, stars: Int)
+        case feedLevel(Int?)
         case savedClips(count: Int)
+        case newCardsPerDay(Int)
         case plan(isPro: Bool)
         case logOut
+        case deleteAccount
         case hana
     }
 
@@ -45,6 +52,7 @@ final class UserProfileViewController: UIViewController {
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var deletionOverlay: UIView?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -71,6 +79,12 @@ final class UserProfileViewController: UIViewController {
             self,
             selector: #selector(authUserDidChange),
             name: AuthService.userDidChangeNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(membershipDidChange),
+            name: ProMembership.didChangeNotification,
             object: nil
         )
     }
@@ -188,6 +202,15 @@ final class UserProfileViewController: UIViewController {
             cell.accessories = []
             cell.backgroundConfiguration = UIBackgroundConfiguration.listGroupedCell()
 
+        case .feedLevel(let level):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Clip Level",
+                subtitle: nil,
+                symbolName: "chart.bar",
+                accessories: [.label(text: ClipFeedLevel.title(for: level)), .disclosureIndicator()]
+            )
+
         case .savedClips(let count):
             SettingsMenuStyle.apply(
                 to: cell,
@@ -197,13 +220,22 @@ final class UserProfileViewController: UIViewController {
                 accessories: [.label(text: "\(count)"), .disclosureIndicator()]
             )
 
+        case .newCardsPerDay(let count):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "New Cards per Day",
+                subtitle: nil,
+                symbolName: "rectangle.stack.badge.plus",
+                accessories: [.label(text: "\(count)"), .disclosureIndicator()]
+            )
+
         case .plan(let isPro):
             SettingsMenuStyle.apply(
                 to: cell,
                 title: "Plan",
-                subtitle: isPro ? nil : "Pro is coming soon",
+                subtitle: Self.canManageSubscription ? "Manage subscription" : (isPro ? nil : "Upgrade or restore"),
                 symbolName: "crown",
-                accessories: [.label(text: isPro ? "Pro" : "Free")]
+                accessories: [.label(text: isPro ? "Pro" : "Free"), .disclosureIndicator()]
             )
 
         case .logOut:
@@ -212,6 +244,20 @@ final class UserProfileViewController: UIViewController {
                 title: "Log Out",
                 subtitle: nil,
                 symbolName: "rectangle.portrait.and.arrow.right",
+                accessories: []
+            )
+            if var content = cell.contentConfiguration as? UIListContentConfiguration {
+                content.textProperties.color = .systemRed
+                content.imageProperties.tintColor = .systemRed
+                cell.contentConfiguration = content
+            }
+
+        case .deleteAccount:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Delete Account",
+                subtitle: nil,
+                symbolName: "trash",
                 accessories: []
             )
             if var content = cell.contentConfiguration as? UIListContentConfiguration {
@@ -236,8 +282,7 @@ final class UserProfileViewController: UIViewController {
         let savedClips = SavedClipStore.shared
         var sections: [Section] = [.account, .progress]
         if !levels.isEmpty { sections.append(.levels) }
-        if savedClips.isAvailable { sections.append(.library) }
-        sections += [.membership, .logOut, .hana]
+        sections += [.library, .study, .membership, .logOut, .deleteAccount, .hana]
         snapshot.appendSections(sections)
         snapshot.appendItems([.identity(title: account.title, subtitle: account.subtitle)], toSection: .account)
 
@@ -254,11 +299,14 @@ final class UserProfileViewController: UIViewController {
         if !levels.isEmpty {
             snapshot.appendItems(levels, toSection: .levels)
         }
+        snapshot.appendItems([.feedLevel(ClipFeedLevel.level)], toSection: .library)
         if savedClips.isAvailable {
             snapshot.appendItems([.savedClips(count: savedClips.count)], toSection: .library)
         }
+        snapshot.appendItems([.newCardsPerDay(VocabReviewSettings.newCardsPerDay)], toSection: .study)
         snapshot.appendItems([.plan(isPro: ProMembership.isPro)], toSection: .membership)
         snapshot.appendItems([.logOut], toSection: .logOut)
+        snapshot.appendItems([.deleteAccount], toSection: .deleteAccount)
         snapshot.appendItems([.hana], toSection: .hana)
 
         dataSource.apply(snapshot, animatingDifferences: view.window != nil)
@@ -303,6 +351,91 @@ final class UserProfileViewController: UIViewController {
         applySnapshot()
     }
 
+    @objc private func membershipDidChange() {
+        // The plan row's identity doesn't change with its subtitle, so reconfigure it as well.
+        guard dataSource != nil else { return }
+        applySnapshot()
+        var snapshot = dataSource.snapshot()
+        snapshot.reconfigureItems(snapshot.itemIdentifiers(inSection: .membership))
+        dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    // MARK: - Subscription
+
+    /// Apple's manage-subscriptions sheet (change plan, cancel) for anyone who has had Pro.
+    private static var canManageSubscription: Bool {
+        SubscriptionService.isConfigured && ProMembership.state != .none
+    }
+
+    /// Upgrade (no current plan), Manage (anyone who has had one), and Restore.
+    private func showPlanOptions(sourceView: UIView?) {
+        let sheet = UIAlertController(title: "Plan", message: nil, preferredStyle: .actionSheet)
+        if !ProMembership.isEntitled {
+            sheet.addAction(UIAlertAction(title: "Upgrade to Pro", style: .default) { [weak self] _ in
+                guard let self else { return }
+                ProGate.presentUpgrade(from: self, placement: .profile)
+            })
+        }
+        if Self.canManageSubscription {
+            sheet.addAction(UIAlertAction(title: "Manage Subscription", style: .default) { [weak self] _ in
+                self?.showManageSubscriptions()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Restore Purchases", style: .default) { [weak self] _ in
+            self?.restorePurchases()
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func restorePurchases() {
+        Task {
+            let title: String
+            var message: String?
+            do {
+                let restored = try await PaywallProviders.live().restorePurchases()
+                Analytics.track(.restoreCompleted, ["result": restored ? "restored" : "nothing", "source": "profile"])
+                // RevenueCat's restore updates `ProMembership`, which refreshes the plan row.
+                if restored {
+                    title = "Purchases restored"
+                } else {
+                    title = "Nothing to restore"
+                    message = "No active subscription was found for this Apple ID."
+                }
+            } catch {
+                Analytics.track(.restoreCompleted, ["result": "failed", "source": "profile"])
+                title = "Restore failed"
+                message = error.localizedDescription
+            }
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+        }
+    }
+
+    private func showManageSubscriptions() {
+        guard Self.canManageSubscription else { return }
+        Task {
+            do {
+                try await Purchases.shared.showManageSubscriptions()
+            } catch {
+                let alert = UIAlertController(
+                    title: "Couldn't open subscriptions",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                present(alert, animated: true)
+            }
+            // Picks up a cancel or plan change made in the sheet.
+            await SubscriptionService.refresh()
+        }
+    }
+
     @objc private func authUserDidChange() {
         if AuthService.shared.account.isSignedIn {
             applySnapshot()
@@ -316,7 +449,52 @@ final class UserProfileViewController: UIViewController {
         navigationController?.popViewController(animated: true)
     }
 
-    // MARK: - Log out
+    // MARK: - Settings
+
+    private func chooseFeedLevel(sourceView: UIView?) {
+        let current = ClipFeedLevel.level
+        let sheet = UIAlertController(
+            title: "Clip Level",
+            message: "Your clip feed shows clips at this level first. Once you’ve watched them all, it moves on to the next level up.",
+            preferredStyle: .actionSheet
+        )
+        let choices: [Int?] = ClipFeedLevel.options + [nil]
+        for option in choices {
+            let name = ClipFeedLevel.title(for: option)
+            sheet.addAction(UIAlertAction(title: option == current ? "\(name) ✓" : name, style: .default) { [weak self] _ in
+                ClipFeedLevel.setLevel(option, reason: "profile")
+                self?.applySnapshot()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func chooseNewCardsPerDay(sourceView: UIView?) {
+        let current = VocabReviewSettings.newCardsPerDay
+        let sheet = UIAlertController(
+            title: "New Cards per Day",
+            message: "How many saved words enter review each day. Due reviews always come first.",
+            preferredStyle: .actionSheet
+        )
+        for option in VocabReviewSettings.newCardsPerDayOptions {
+            let title = option == current ? "\(option) ✓" : "\(option)"
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                VocabReviewSettings.newCardsPerDay = option
+                self?.applySnapshot()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
+    }
 
     private func confirmLogOut() {
         let alert = UIAlertController(
@@ -341,12 +519,115 @@ final class UserProfileViewController: UIViewController {
         })
         present(alert, animated: true)
     }
+
+    // MARK: - Delete account
+
+    private func confirmDeleteAccount() {
+        let alert = UIAlertController(
+            title: "Delete your account?",
+            message: "This permanently deletes your account and everything saved to it, including your progress, flashcards, and saved clips. It can’t be undone. You’ll confirm with \(Self.providerName) first.\n\nDeleting your account doesn’t cancel your subscription. To stop being charged, cancel it in your App Store subscriptions.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Manage Subscription", style: .default) { [weak self] _ in
+            self?.openSubscriptionManagement()
+        })
+        alert.addAction(UIAlertAction(title: "Delete Account", style: .destructive) { [weak self] _ in
+            self?.deleteAccount()
+        })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private static var providerName: String {
+        switch AuthService.shared.signInProvider {
+        case .apple: "Apple"
+        case .google: "Google"
+        case nil: "your sign-in"
+        }
+    }
+
+    /// RevenueCat's manage sheet when there's a plan to manage, otherwise the App Store's subscriptions page.
+    private func openSubscriptionManagement() {
+        if Self.canManageSubscription {
+            showManageSubscriptions()
+        } else if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func deleteAccount() {
+        setDeletionInProgress(true)
+        Task {
+            do {
+                try await AuthService.shared.deleteAccount(presenting: self)
+                setDeletionInProgress(false)
+                popIfVisible()
+            } catch AuthServiceError.canceled {
+                setDeletionInProgress(false)
+            } catch {
+                setDeletionInProgress(false)
+                let failure = UIAlertController(
+                    title: "Couldn’t delete account",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                failure.addAction(UIAlertAction(title: "OK", style: .default))
+                present(failure, animated: true)
+            }
+        }
+    }
+
+    /// Blocks the screen, back button included, while deletion runs. A subview rather than a
+    /// presented alert, so the Apple or Google sign-in sheet can still present from here.
+    private func setDeletionInProgress(_ inProgress: Bool) {
+        navigationController?.isModalInPresentation = inProgress
+        guard inProgress else {
+            deletionOverlay?.removeFromSuperview()
+            deletionOverlay = nil
+            return
+        }
+        guard deletionOverlay == nil else { return }
+        let host: UIView = navigationController?.view ?? view
+
+        let overlay = UIView()
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.color = .white
+        spinner.startAnimating()
+        let label = UILabel()
+        label.text = "Deleting account…"
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.textColor = .white
+        let stack = UIStackView(arrangedSubviews: [spinner, label])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(stack)
+        overlay.isAccessibilityElement = true
+        overlay.accessibilityLabel = label.text
+        overlay.accessibilityTraits = .updatesFrequently
+
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+        ])
+        deletionOverlay = overlay
+        UIAccessibility.post(notification: .screenChanged, argument: overlay)
+    }
 }
 
 extension UserProfileViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .logOut, .savedClips: true
+        case .logOut, .deleteAccount, .savedClips, .newCardsPerDay, .feedLevel, .plan: true
         default: false
         }
     }
@@ -356,6 +637,14 @@ extension UserProfileViewController: UICollectionViewDelegate {
         switch dataSource.itemIdentifier(for: indexPath) {
         case .logOut:
             confirmLogOut()
+        case .deleteAccount:
+            confirmDeleteAccount()
+        case .newCardsPerDay:
+            chooseNewCardsPerDay(sourceView: collectionView.cellForItem(at: indexPath))
+        case .feedLevel:
+            chooseFeedLevel(sourceView: collectionView.cellForItem(at: indexPath))
+        case .plan:
+            showPlanOptions(sourceView: collectionView.cellForItem(at: indexPath))
         case .savedClips:
             navigationController?.pushViewController(
                 ClipQueryListViewController(query: .saved),

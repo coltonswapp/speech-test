@@ -31,6 +31,19 @@ public protocol FlashcardStackViewDelegate: AnyObject {
     func flashcardStack(_ stack: FlashcardStackView, didTapCardAt index: Int)
     func flashcardStack(_ stack: FlashcardStackView, didSwipeCardAt index: Int, direction: FlashcardSwipeDirection)
     func flashcardStackDidFinish(_ stack: FlashcardStackView)
+    /// Long press on the front card (e.g. to offer removal).
+    func flashcardStack(_ stack: FlashcardStackView, didLongPressCardAt index: Int)
+    /// The front card left via `discardFrontCard()` rather than a swipe.
+    func flashcardStack(_ stack: FlashcardStackView, didDiscardCardAt index: Int)
+    /// The front card was dragged up past the threshold and released. It stays raised so it can peek
+    /// over a details sheet; call `lowerFrontCard()` when that sheet goes away.
+    func flashcardStack(_ stack: FlashcardStackView, didSwipeUpCardAt index: Int)
+}
+
+public extension FlashcardStackViewDelegate {
+    func flashcardStack(_ stack: FlashcardStackView, didLongPressCardAt index: Int) {}
+    func flashcardStack(_ stack: FlashcardStackView, didDiscardCardAt index: Int) {}
+    func flashcardStack(_ stack: FlashcardStackView, didSwipeUpCardAt index: Int) {}
 }
 
 public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
@@ -43,6 +56,10 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
     private let backgroundRotationRange: ClosedRange<CGFloat> = 2.5...7.5
     private let minimumDismissFraction: CGFloat = 0.35
     private let minimumSwipeVelocity: CGFloat = 600
+    /// Upward drag (pt) that counts as a swipe up for details.
+    private let swipeUpThreshold: CGFloat = 70
+    /// Upward drag (pt) after which the gesture is locked to vertical for the rest of the touch.
+    private let swipeUpLockDistance: CGFloat = 36
 
     // MARK: - State
 
@@ -53,6 +70,16 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
     private var activeCard: (any StackableFlashcard)?
     /// Each card keeps its own tilt as it moves through the stack.
     private var cardRotations: [ObjectIdentifier: CGFloat] = [:]
+    /// A long press ends in a touch-up the tap recognizer may still claim; skip that one.
+    private var suppressNextTap = false
+    /// Whether the current drag is past `swipeUpThreshold`, so the haptic fires once per crossing.
+    private var isPastSwipeUpThreshold = false
+    /// Set once a drag commits upward; sideways movement is then ignored and it can't grade.
+    private var isSwipeUpLocked = false
+    /// Front card is parked up top (details sheet open); drags are ignored until `lowerFrontCard()`.
+    private var isFrontCardRaised = false
+    /// Raised position: how much of the card's bottom a medium-detent sheet may cover.
+    private let raisedCardSheetOverlap: CGFloat = 56
 
     // MARK: - Subviews
 
@@ -149,6 +176,70 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
         updateProgressLabel()
     }
 
+    /// Grows the deck, e.g. a missed card coming back later in the session.
+    /// `makeCard` from `setDeck` must handle the new indices. Safe to call from
+    /// `didSwipeCardAt`, including after the last card.
+    public func appendCards(count: Int) {
+        guard count > 0, let makeCard else { return }
+        deckCount += count
+        emptyStateLabel.alpha = 0
+        progressLabel.alpha = 1
+        while cards.count < maxVisibleCards, currentIndex + cards.count < deckCount {
+            let card = makeCard(currentIndex + cards.count)
+            assignRotationIfNeeded(for: card)
+            if let bottom = cards.last {
+                insertSubview(card, belowSubview: bottom)
+            } else {
+                addSubview(card)
+            }
+            constrainCard(card)
+            cards.append(card)
+            card.transform = transform(for: card, slot: cards.count - 1)
+            card.alpha = 0
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction]) {
+                card.alpha = 1
+            }
+        }
+        for (index, card) in cards.enumerated() {
+            card.layer.zPosition = CGFloat(cards.count - index)
+        }
+        if activeCard == nil {
+            attachGesturesToFrontCard()
+        }
+        updateProgressLabel()
+    }
+
+    /// Hides the built-in "All done!" label for hosts that show their own finish screen.
+    public var showsEmptyState = true
+
+    /// Deck index of the card on top, or nil when the stack is empty.
+    public var frontIndex: Int? {
+        cards.isEmpty ? nil : currentIndex
+    }
+
+    /// The card on top, or nil when the stack is empty.
+    public var frontCard: (any StackableFlashcard)? {
+        cards.first
+    }
+
+    /// Removes the front card without a swipe: it shrinks and fades instead of flying off.
+    public func discardFrontCard() {
+        guard !cards.isEmpty else { return }
+        dismissFrontCard(direction: .left, discard: true)
+    }
+
+    /// Returns a card raised by a swipe up to its resting spot in the stack.
+    public func lowerFrontCard(animated: Bool = true) {
+        guard isFrontCardRaised else { return }
+        isFrontCardRaised = false
+        guard let card = cards.first else { return }
+        if animated {
+            springFrontCardBack(card)
+        } else {
+            card.transform = transform(for: card, slot: 0)
+        }
+    }
+
     public func enumerateVisibleCards(_ body: (any StackableFlashcard) -> Void) {
         cards.forEach(body)
     }
@@ -228,10 +319,13 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         tap.delegate = self
         pan.delegate = self
+        longPress.delegate = self
         top.addGestureRecognizer(tap)
         top.addGestureRecognizer(pan)
+        top.addGestureRecognizer(longPress)
 
         dragTintOverlay.alpha = 0
         top.addSubview(dragTintOverlay)
@@ -255,50 +349,85 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let card = activeCard, gesture.view === card else { return }
+        suppressNextTap = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.suppressNextTap = false
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        delegate?.flashcardStack(self, didLongPressCardAt: currentIndex)
+    }
+
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard let card = activeCard, gesture.view === card else { return }
+        if suppressNextTap {
+            suppressNextTap = false
+            return
+        }
         UISelectionFeedbackGenerator().selectionChanged()
         card.setRevealed(!card.isRevealed, animated: true)
         delegate?.flashcardStack(self, didTapCardAt: currentIndex)
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
-        guard let card = gesture.view else { return }
+        guard let card = gesture.view, !isFrontCardRaised else { return }
         let translation = gesture.translation(in: self)
         let velocity = gesture.velocity(in: self)
         let width = max(card.bounds.width, 1)
 
+        // Mostly-upward drags are a "show details" gesture, not a grade. Past
+        // `swipeUpLockDistance` the drag stays upward-only until the finger lifts.
+        if !isSwipeUpLocked, translation.y <= -swipeUpLockDistance, -translation.y > abs(translation.x) {
+            isSwipeUpLocked = true
+        }
+        let isUpwardDrag = isSwipeUpLocked || (translation.y < 0 && -translation.y > abs(translation.x))
+
         switch gesture.state {
         case .began, .changed:
-            let rotation = (translation.x / width) * (.pi / 10)
-            card.transform = CGAffineTransform(translationX: translation.x, y: translation.y * 0.4)
-                .rotated(by: rotation)
+            if isSwipeUpLocked {
+                // Vertical only, and never below the resting spot.
+                card.transform = CGAffineTransform(translationX: 0, y: min(0, translation.y) * 0.6)
+                dragTintOverlay.alpha = 0
+            } else if isUpwardDrag {
+                card.transform = CGAffineTransform(translationX: translation.x * 0.4, y: translation.y * 0.6)
+                dragTintOverlay.alpha = 0
+            } else {
+                let rotation = (translation.x / width) * (.pi / 10)
+                card.transform = CGAffineTransform(translationX: translation.x, y: translation.y * 0.4)
+                    .rotated(by: rotation)
 
-            let fraction = min(1, abs(translation.x) / width)
-            dragTintOverlay.backgroundColor = translation.x >= 0
-                ? UIColor.systemGreen.withAlphaComponent(0.35)
-                : UIColor.systemRed.withAlphaComponent(0.35)
-            dragTintOverlay.alpha = fraction
+                let fraction = min(1, abs(translation.x) / width)
+                dragTintOverlay.backgroundColor = translation.x >= 0
+                    ? UIColor.systemGreen.withAlphaComponent(0.35)
+                    : UIColor.systemRed.withAlphaComponent(0.35)
+                dragTintOverlay.alpha = fraction
+            }
+
+            let pastThreshold = isUpwardDrag && -translation.y >= swipeUpThreshold
+            if pastThreshold != isPastSwipeUpThreshold {
+                isPastSwipeUpThreshold = pastThreshold
+                if pastThreshold {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+                }
+            }
 
         case .ended, .cancelled, .failed:
+            let swipedUp = gesture.state == .ended && isUpwardDrag && isPastSwipeUpThreshold
+            isPastSwipeUpThreshold = false
+            isSwipeUpLocked = false
             let fraction = abs(translation.x) / width
-            let shouldDismiss = fraction >= minimumDismissFraction || abs(velocity.x) >= minimumSwipeVelocity
-            if shouldDismiss {
+            let shouldDismiss = !isUpwardDrag
+                && (fraction >= minimumDismissFraction || abs(velocity.x) >= minimumSwipeVelocity)
+            if swipedUp {
+                raiseFrontCard(card)
+                delegate?.flashcardStack(self, didSwipeUpCardAt: currentIndex)
+            } else if shouldDismiss {
                 let direction: FlashcardSwipeDirection = translation.x >= 0 ? .right : .left
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 dismissFrontCard(direction: direction, exitVelocity: velocity.x)
             } else {
-                UIView.animate(
-                    withDuration: 0.3,
-                    delay: 0,
-                    usingSpringWithDamping: 0.75,
-                    initialSpringVelocity: 0.4,
-                    options: [.curveEaseOut],
-                    animations: {
-                        card.transform = self.transform(for: card, slot: 0)
-                        self.dragTintOverlay.alpha = 0
-                    }
-                )
+                springFrontCardBack(card)
             }
 
         default:
@@ -306,10 +435,47 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// Lifts the card so its bottom sits just inside the top of a medium-detent sheet (about half the window).
+    private func raiseFrontCard(_ card: UIView) {
+        isFrontCardRaised = true
+        var lift: CGFloat = 0
+        if let window {
+            let restingCenter = convert(card.center, to: window)
+            let restingBottom = restingCenter.y + card.bounds.height / 2
+            let sheetTop = window.bounds.height / 2
+            lift = max(0, restingBottom - (sheetTop + raisedCardSheetOverlap))
+        }
+        UIView.animate(
+            withDuration: 0.35,
+            delay: 0,
+            usingSpringWithDamping: 0.8,
+            initialSpringVelocity: 0.3,
+            options: [.curveEaseOut],
+            animations: {
+                card.transform = self.transform(for: card, slot: 0).translatedBy(x: 0, y: -lift)
+                self.dragTintOverlay.alpha = 0
+            }
+        )
+    }
+
+    private func springFrontCardBack(_ card: UIView) {
+        UIView.animate(
+            withDuration: 0.3,
+            delay: 0,
+            usingSpringWithDamping: 0.75,
+            initialSpringVelocity: 0.4,
+            options: [.curveEaseOut],
+            animations: {
+                card.transform = self.transform(for: card, slot: 0)
+                self.dragTintOverlay.alpha = 0
+            }
+        )
+    }
+
     // MARK: - Dismissal
 
     /// `exitVelocity` is the gesture's horizontal velocity in pt/s. Pass 0 for programmatic dismissals.
-    private func dismissFrontCard(direction: FlashcardSwipeDirection, exitVelocity: CGFloat = 0) {
+    private func dismissFrontCard(direction: FlashcardSwipeDirection, exitVelocity: CGFloat = 0, discard: Bool = false) {
         guard let card = cards.first else { return }
         cards.removeFirst()
         let swipedIndex = currentIndex
@@ -350,18 +516,28 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
         let duration = TimeInterval(min(max(distanceRemaining / speed, 0.16), 0.5))
 
         // Outgoing card: eased slide-out so it decelerates naturally rather than stopping short.
+        // A discard shrinks and fades in place instead.
         UIView.animate(
-            withDuration: duration,
+            withDuration: discard ? 0.25 : duration,
             delay: 0,
             options: [.curveEaseOut, .allowUserInteraction],
             animations: {
-                card.transform = CGAffineTransform(translationX: target, y: currentY)
-                    .rotated(by: currentRotation)
+                if discard {
+                    card.transform = card.transform.scaledBy(x: 0.8, y: 0.8)
+                    card.alpha = 0
+                } else {
+                    card.transform = CGAffineTransform(translationX: target, y: currentY)
+                        .rotated(by: currentRotation)
+                }
             },
             completion: { _ in
                 self.forgetRotation(for: card)
                 card.removeFromSuperview()
-                self.delegate?.flashcardStack(self, didSwipeCardAt: swipedIndex, direction: direction)
+                if discard {
+                    self.delegate?.flashcardStack(self, didDiscardCardAt: swipedIndex)
+                } else {
+                    self.delegate?.flashcardStack(self, didSwipeCardAt: swipedIndex, direction: direction)
+                }
                 self.attachGesturesToFrontCard()
                 self.updateProgressLabel()
                 if self.cards.isEmpty {
@@ -400,7 +576,7 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
     private func showEmptyState() {
         UIView.animate(withDuration: 0.3) {
             self.progressLabel.alpha = 0
-            self.emptyStateLabel.alpha = 1
+            self.emptyStateLabel.alpha = self.showsEmptyState ? 1 : 0
         }
     }
 }

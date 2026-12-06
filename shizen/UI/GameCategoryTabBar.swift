@@ -2,7 +2,10 @@
 //  GameCategoryTabBar.swift
 //  shizen
 //
-//  Horizontally scrolling category tabs synced to a paging content scroll view.
+//  Category tabs synced to a paging content scroll view. The strip itself doesn't
+//  swipe: tap a tab, or grab the selected pill and drag it across the tabs like a
+//  segmented control's thumb. On release the pill snaps to the nearest tab and the
+//  strip re-centers on it.
 //  Press and hold, then slide sideways, to scrub the configured hold options.
 //
 
@@ -45,10 +48,23 @@ final class GameCategoryTabBar: UIView {
     private var isProgrammaticScroll = false
     private var suspendSelectionSyncFromScroll = false
     private var pageProgressTracking: CGFloat = 0
+    /// The pill is being dragged, or springing back after one: it no longer sits at the
+    /// bar's center, so scroll and layout callbacks must leave it alone.
+    private var isLensActive = false
+    /// Bumped per drag so a stale settle completion can't end a newer drag.
+    private var lensGeneration = 0
+    /// Content-space x of the pill's center when the drag began.
+    private var lensStartContentX: CGFloat = 0
+    private var lensHapticIndex = 0
+    private let lensHaptic = UISelectionFeedbackGenerator()
 
     private static let pillHeight: CGFloat = 36
     private static let snapAnimationDuration: TimeInterval = 0.22
-    private static let snapDecelerationRate = UIScrollView.DecelerationRate(rawValue: 0.92)
+    private static let itemSpacing: CGFloat = 8
+    /// The pill grows slightly while held, like a lifted tab bar lens.
+    private static let lensLiftScale: CGFloat = 1.1
+    /// Fraction of drag past the first or last tab the pill follows.
+    private static let lensRubberBand: CGFloat = 0.25
     /// Horizontal travel that advances one hold option while the finger is down.
     private static let holdStepWidth: CGFloat = 56
 
@@ -68,13 +84,14 @@ final class GameCategoryTabBar: UIView {
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
-        layout.minimumInteritemSpacing = 8
+        layout.minimumInteritemSpacing = Self.itemSpacing
+        layout.minimumLineSpacing = Self.itemSpacing
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         cv.translatesAutoresizingMaskIntoConstraints = false
         cv.backgroundColor = .clear
         cv.showsHorizontalScrollIndicator = false
-        cv.isScrollEnabled = true
-        cv.decelerationRate = Self.snapDecelerationRate
+        // Only moved programmatically: the pill drag, taps, and the pager drive it.
+        cv.isScrollEnabled = false
         cv.delegate = self
         cv.dataSource = self
         cv.register(TabCell.self, forCellWithReuseIdentifier: TabCell.reuseID)
@@ -86,6 +103,12 @@ final class GameCategoryTabBar: UIView {
         gesture.minimumPressDuration = 0.42
         gesture.allowableMovement = 14
         gesture.isEnabled = false
+        return gesture
+    }()
+
+    private lazy var lensPanGesture: UIPanGestureRecognizer = {
+        let gesture = UIPanGestureRecognizer(target: self, action: #selector(handleLensPan(_:)))
+        gesture.maximumNumberOfTouches = 1
         return gesture
     }()
 
@@ -102,6 +125,7 @@ final class GameCategoryTabBar: UIView {
         addSubview(collectionView)
         collectionView.addInteraction(UIContextMenuInteraction(delegate: self))
         addGestureRecognizer(holdGesture)
+        addGestureRecognizer(lensPanGesture)
         addInteraction(scrollEdgeInteraction)
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: topAnchor),
@@ -127,13 +151,13 @@ final class GameCategoryTabBar: UIView {
             collectionView.collectionViewLayout.invalidateLayout()
             collectionView.layoutIfNeeded()
         }
-        guard !isHoldMode else { return }
+        guard !isHoldMode, !isLensActive else { return }
         syncScrollPositionToSelection(animated: false)
     }
     private var lastLayoutWidth: CGFloat = 0
 
     func selectTab(at index: Int, animated: Bool, playHaptic: Bool = true) {
-        guard index >= 0, index < titles.count else { return }
+        guard index >= 0, index < titles.count, !isLensActive else { return }
         let indexChanged = index != selectedIndex
         selectedIndex = index
         pageProgressTracking = CGFloat(index)
@@ -164,7 +188,6 @@ final class GameCategoryTabBar: UIView {
     func setShowsInactiveTabs(_ shows: Bool, animated: Bool) {
         guard showsInactiveTabs != shows else { return }
         showsInactiveTabs = shows
-        collectionView.isScrollEnabled = shows
 
         let apply = { self.applyInactiveTabVisibility() }
 
@@ -212,7 +235,7 @@ final class GameCategoryTabBar: UIView {
     }
 
     func setPageProgress(_ progress: CGFloat, animated: Bool) {
-        guard !titles.isEmpty else { return }
+        guard !titles.isEmpty, !isLensActive else { return }
         let clamped = max(0, min(progress, CGFloat(titles.count - 1)))
         pageProgressTracking = clamped
         scrollToPageProgress(clamped, animated: animated)
@@ -256,7 +279,7 @@ final class GameCategoryTabBar: UIView {
         guard count > 0 else { return 0 }
         let widths = itemWidths()
         let leftInset = collectionView.bounds.width / 2 - widths[0] / 2
-        let spacing: CGFloat = 8
+        let spacing = Self.itemSpacing
         func centerOfItem(_ i: Int) -> CGFloat {
             var x = leftInset
             for j in 0..<i { x += widths[j] + spacing }
@@ -333,7 +356,6 @@ final class GameCategoryTabBar: UIView {
         suppressTabSelection = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         showsInactiveTabs = true
-        collectionView.isScrollEnabled = false
         replaceDisplayedItems(
             titles: holdTitles,
             badges: Array(repeating: nil, count: holdTitles.count),
@@ -363,7 +385,6 @@ final class GameCategoryTabBar: UIView {
             selectedIndex: restingSelectedIndex,
             animated: true
         )
-        collectionView.isScrollEnabled = showsInactiveTabsBeforeHold
         if showsInactiveTabs != showsInactiveTabsBeforeHold {
             setShowsInactiveTabs(showsInactiveTabsBeforeHold, animated: true)
         }
@@ -429,42 +450,34 @@ final class GameCategoryTabBar: UIView {
     private func estimatedContentWidth() -> CGFloat {
         guard !titles.isEmpty, collectionView.bounds.width > 0 else { return 0 }
         let widths = itemWidths()
-        let spacing: CGFloat = 8
+        let spacing = Self.itemSpacing
         let leftInset = collectionView.bounds.width / 2 - widths[0] / 2
         let rightInset = collectionView.bounds.width / 2 - widths[widths.count - 1] / 2
         let cellsWidth = widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0))
         return leftInset + cellsWidth + rightInset
     }
 
-    private func snapToNearestPage(animated: Bool) {
-        guard !titles.isEmpty else { return }
-        let progress = pageProgressFromContentOffset()
-        let clampedProgress = max(0, min(progress, CGFloat(titles.count - 1)))
-        let index = Int(round(clampedProgress))
-        let roundedIndex = max(0, min(index, titles.count - 1))
-        selectedIndex = roundedIndex
-        isProgrammaticScroll = true
-        suspendSelectionSyncFromScroll = true
-        scrollToPageProgress(CGFloat(roundedIndex), animated: animated)
-        delegate?.tabBar(self, didSelectTabAt: roundedIndex)
-    }
-
-    private func updatePillAndLabels(progress: CGFloat) {
-        guard !titles.isEmpty, bounds.width > 0 else { return }
+    /// Pill width at `progress`, interpolated between neighboring tabs.
+    private func pillWidth(forProgress progress: CGFloat) -> CGFloat {
         let count = titles.count
+        guard count > 0 else { return 0 }
         let clamped = max(0, min(progress, CGFloat(count - 1)))
         let widths = itemWidths()
         let i = min(Int(clamped), count - 1)
         let t = clamped - CGFloat(i)
-        let pillWidth: CGFloat
-        if i >= count - 1 || t <= 0 {
-            pillWidth = widths[i]
-        } else {
-            pillWidth = widths[i] + t * (widths[i + 1] - widths[i])
-        }
+        if i >= count - 1 || t <= 0 { return widths[i] }
+        return widths[i] + t * (widths[i + 1] - widths[i])
+    }
+
+    /// `lensCenterX` (in this view's space) places the pill off-center during a drag;
+    /// nil keeps it at the bar's center, where the selected tab rests.
+    private func updatePillAndLabels(progress: CGFloat, lensCenterX: CGFloat? = nil) {
+        guard !titles.isEmpty, bounds.width > 0 else { return }
+        let count = titles.count
+        let clamped = max(0, min(progress, CGFloat(count - 1)))
         let height = Self.pillHeight
-        pillGlass.bounds = CGRect(x: 0, y: 0, width: pillWidth, height: height)
-        pillGlass.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        pillGlass.bounds = CGRect(x: 0, y: 0, width: pillWidth(forProgress: clamped), height: height)
+        pillGlass.center = CGPoint(x: lensCenterX ?? bounds.midX, y: bounds.midY)
         pillGlass.layer.cornerRadius = height / 2
         for cell in collectionView.visibleCells {
             guard
@@ -486,10 +499,126 @@ final class GameCategoryTabBar: UIView {
         }
     }
 
-    private func finalizeInteractiveScroll() {
+    // MARK: Pill drag
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === lensPanGesture else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        guard !isHoldMode, titles.count > 1 else { return false }
+        let translation = lensPanGesture.translation(in: self)
+        guard abs(translation.x) > abs(translation.y) else { return false }
+        // Only a drag that starts on the selected pill moves it, as with a segmented control.
+        let start = CGPoint(
+            x: lensPanGesture.location(in: self).x - translation.x,
+            y: lensPanGesture.location(in: self).y - translation.y
+        )
+        return pillGlass.frame.insetBy(dx: -10, dy: -6).contains(start)
+    }
+
+    @objc private func handleLensPan(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            beginLensDrag()
+            updateLensDrag(translationX: gesture.translation(in: self).x)
+        case .changed:
+            updateLensDrag(translationX: gesture.translation(in: self).x)
+        case .ended, .cancelled, .failed:
+            endLensDrag()
+        default:
+            break
+        }
+    }
+
+    private func beginLensDrag() {
+        lensGeneration += 1
+        isLensActive = true
+        // Stop any in-flight animated scroll so it doesn't fight the drag.
+        collectionView.setContentOffset(collectionView.contentOffset, animated: false)
         isProgrammaticScroll = false
         suspendSelectionSyncFromScroll = false
-        delegate?.tabBarDidEndScrolling(self)
+        lensStartContentX = centerXInContent(forPageProgress: pageProgressTracking)
+        lensHapticIndex = selectedIndex
+        lensHaptic.prepare()
+        setShowsInactiveTabs(true, animated: true)
+        UIView.animate(
+            withDuration: 0.3,
+            delay: 0,
+            usingSpringWithDamping: 0.7,
+            initialSpringVelocity: 0,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.pillGlass.transform = CGAffineTransform(scaleX: Self.lensLiftScale, y: Self.lensLiftScale)
+        }
+    }
+
+    private func updateLensDrag(translationX: CGFloat) {
+        guard isLensActive, !titles.isEmpty else { return }
+        let cv = collectionView
+        let first = centerXInContent(forPageProgress: 0)
+        let last = centerXInContent(forPageProgress: CGFloat(titles.count - 1))
+        var lensX = lensStartContentX + translationX
+        if lensX < first {
+            lensX = first - (first - lensX) * Self.lensRubberBand
+        } else if lensX > last {
+            lensX = last + (lensX - last) * Self.lensRubberBand
+        }
+        let clampedX = min(max(lensX, first), last)
+        let progress = pageProgress(forContentOffsetX: clampedX - cv.bounds.width / 2)
+
+        // The strip stays put unless the pill would leave the bar: then it slides just
+        // enough to keep the pill (and the tab under it) on screen.
+        let margin = pillWidth(forProgress: progress) / 2 + 4
+        var offsetX = cv.contentOffset.x
+        let screenX = lensX - offsetX
+        if screenX < margin {
+            offsetX -= margin - screenX
+        } else if screenX > cv.bounds.width - margin {
+            offsetX += screenX - (cv.bounds.width - margin)
+        }
+        if let range = contentOffsetRangeX() {
+            offsetX = min(max(offsetX, range.min), range.max)
+        }
+        if abs(offsetX - cv.contentOffset.x) > 0.01 {
+            cv.contentOffset.x = offsetX
+        }
+
+        pageProgressTracking = progress
+        let nearest = max(0, min(Int(round(progress)), titles.count - 1))
+        selectedIndex = nearest
+        updatePillAndLabels(progress: progress, lensCenterX: cv.frame.minX + lensX - cv.contentOffset.x)
+        if nearest != lensHapticIndex {
+            lensHapticIndex = nearest
+            lensHaptic.selectionChanged()
+            lensHaptic.prepare()
+        }
+        delegate?.tabBar(self, didScrollToPageProgress: progress)
+    }
+
+    private func endLensDrag() {
+        guard isLensActive, !titles.isEmpty else { return }
+        let index = max(0, min(Int(round(pageProgressTracking)), titles.count - 1))
+        selectedIndex = index
+        pageProgressTracking = CGFloat(index)
+        let targetOffsetX = contentOffsetX(forPageProgress: CGFloat(index)) ?? collectionView.contentOffset.x
+        let generation = lensGeneration
+        // The pages followed the drag; snap them to the tab the pill landed on.
+        delegate?.tabBar(self, didSelectTabAt: index)
+        UIView.animate(
+            withDuration: 0.4,
+            delay: 0,
+            usingSpringWithDamping: 0.82,
+            initialSpringVelocity: 0,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.collectionView.contentOffset.x = targetOffsetX
+            self.pillGlass.transform = .identity
+            self.updatePillAndLabels(progress: CGFloat(index))
+        } completion: { [weak self] _ in
+            guard let self, self.lensGeneration == generation else { return }
+            self.isLensActive = false
+            self.delegate?.tabBarDidEndScrolling(self)
+        }
     }
 
     private func selectedness(forItem item: Int, progress: CGFloat) -> CGFloat {
@@ -507,7 +636,7 @@ final class GameCategoryTabBar: UIView {
         let widths = itemWidths()
         guard !widths.isEmpty else { return 0 }
         let leftInset = cv.bounds.width / 2 - widths[0] / 2
-        let spacing: CGFloat = 8
+        let spacing = Self.itemSpacing
         func centerOfItem(_ i: Int) -> CGFloat {
             var x = leftInset
             for j in 0..<i { x += widths[j] + spacing }
@@ -601,7 +730,8 @@ extension GameCategoryTabBar: UICollectionViewDataSource {
 
 extension GameCategoryTabBar: UICollectionViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === collectionView else { return }
+        // During a pill drag the drag handler places the pill and reports progress itself.
+        guard scrollView === collectionView, !isLensActive else { return }
         let progress = pageProgressFromContentOffset()
         let clampedProgress = max(0, min(progress, CGFloat(titles.count - 1)))
         if !isHoldMode {
@@ -618,46 +748,8 @@ extension GameCategoryTabBar: UICollectionViewDelegate {
         }
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        if scrollView === collectionView {
-            isProgrammaticScroll = false
-            setShowsInactiveTabs(true, animated: true)
-        }
-    }
-
-    func scrollViewWillEndDragging(
-        _ scrollView: UIScrollView,
-        withVelocity velocity: CGPoint,
-        targetContentOffset: UnsafeMutablePointer<CGPoint>
-    ) {
-        guard scrollView === collectionView, showsInactiveTabs, !isHoldMode else { return }
-
-        let projectedProgress = pageProgress(forContentOffsetX: targetContentOffset.pointee.x)
-        let clampedProgress = max(0, min(projectedProgress, CGFloat(titles.count - 1)))
-        let roundedIndex = max(0, min(Int(round(clampedProgress)), titles.count - 1))
-        if let snapOffsetX = contentOffsetX(forPageProgress: CGFloat(roundedIndex)) {
-            targetContentOffset.pointee.x = snapOffsetX
-        }
-
-        selectedIndex = roundedIndex
-        pageProgressTracking = CGFloat(roundedIndex)
-        suspendSelectionSyncFromScroll = true
-    }
-
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if scrollView === collectionView, !decelerate, !isHoldMode {
-            snapToNearestPage(animated: true)
-        }
-    }
-
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        if scrollView === collectionView {
-            finalizeInteractiveScroll()
-        }
-    }
-
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        if scrollView === collectionView {
+        if scrollView === collectionView, !isLensActive {
             isProgrammaticScroll = false
             suspendSelectionSyncFromScroll = false
             delegate?.tabBarDidEndScrolling(self)
@@ -665,7 +757,7 @@ extension GameCategoryTabBar: UICollectionViewDelegate {
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard !isHoldMode, !suppressTabSelection else { return }
+        guard !isHoldMode, !suppressTabSelection, !isLensActive else { return }
         guard indexPath.item != selectedIndex else { return }
         selectedIndex = indexPath.item
         pageProgressTracking = CGFloat(indexPath.item)

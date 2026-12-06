@@ -15,6 +15,9 @@ enum ContentColumn {
     static let lessonDetailWidth: CGFloat = 720
     /// Lesson path: stones on the left of the column, titles beside them.
     static let lessonPathWidth: CGFloat = 620
+    /// Onboarding steps (title, content, CTA): narrower than text screens so the
+    /// full-width CTA doesn't stretch across an iPad.
+    static let onboardingWidth: CGFloat = 560
 
     /// Side inset that keeps content within `maxWidth`, never less than `minimum`.
     static func sideInset(forWidth width: CGFloat, minimum: CGFloat, maxWidth: CGFloat = readableWidth) -> CGFloat {

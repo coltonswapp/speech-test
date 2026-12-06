@@ -15,6 +15,7 @@ import CSFeedbackKitUI
 import InteractionKit
 import NNKit
 import QuartzCore
+import StringTools
 import UIKit
 
 final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
@@ -42,6 +43,84 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         /// Token ranges in `sentence.textJP` (nil when a surface is not found in order).
         let tokenRanges: [NSRange?]
         let japaneseTokens: [JapaneseToken]?
+        /// Font-independent text work, computed once so a size change doesn't redo it.
+        let textCache: RowTextCache
+        /// Transcript scale this row's text was last configured at.
+        var builtScale: CGFloat
+    }
+
+    /// Tokens, dictionary lookup surfaces, and furigana for one line (none depend on font size).
+    private final class RowTextCache {
+        let tokens: [ScrubToken]
+        let lookupSurfaces: [String]
+        private let sentence: String
+        private var annotations: [FuriganaAnnotation]?
+        /// Glyph advances at `unitAdvancesPointSize`, measured once. A drag multiplies them.
+        private var unitAdvances: [CGFloat] = []
+        private var unitAdvancesPointSize: CGFloat = 0
+
+        init(sentence: String, japaneseTokens: [JapaneseToken]?) {
+            self.sentence = sentence
+            let resolved = japaneseTokens ?? JapaneseTokenizer().tokenize(sentence)
+            tokens = resolved.map(\.asScrubToken)
+            lookupSurfaces = JMDictStore.shared.effectiveLookupSurfaces(for: resolved)
+        }
+
+        func furigana(for text: String) -> [FuriganaAnnotation] {
+            guard text == sentence else { return JapaneseTokenizer.furiganaAnnotations(for: text, inSentence: nil) }
+            if let annotations { return annotations }
+            let computed = JapaneseTokenizer.furiganaAnnotations(for: text, inSentence: nil)
+            annotations = computed
+            return computed
+        }
+
+        /// Width of each wrapped line at `scale`, packing whole tokens into `contentWidth`.
+        /// The 22pt advances are cached; this multiply-and-pack is what runs while the slider moves.
+        func previewLineWidths(
+            scale: CGFloat,
+            contentWidth: CGFloat,
+            tokenSpacing: CGFloat,
+            unitPointSize: CGFloat
+        ) -> [CGFloat] {
+            let limit = max(1, contentWidth)
+            let advances = unitTokenAdvances(pointSize: unitPointSize)
+            guard !advances.isEmpty else {
+                let font = UIFont.systemFont(ofSize: unitPointSize * scale, weight: .regular)
+                let width = (sentence as NSString).size(withAttributes: [.font: font]).width
+                return [min(limit, max(1, width))]
+            }
+            var lines: [CGFloat] = []
+            var used: CGFloat = 0
+            for index in advances.indices {
+                let tokenWidth = advances[index] * scale
+                let gap = gapBeforeToken(index, spacing: tokenSpacing)
+                if used > 0, used + gap + tokenWidth > limit {
+                    lines.append(min(used, limit))
+                    used = tokenWidth
+                } else {
+                    used += (used > 0 ? gap : 0) + tokenWidth
+                }
+            }
+            lines.append(min(max(used, 1), limit))
+            return lines
+        }
+
+        private func unitTokenAdvances(pointSize: CGFloat) -> [CGFloat] {
+            if unitAdvancesPointSize == pointSize { return unitAdvances }
+            let font = UIFont.systemFont(ofSize: pointSize, weight: .regular)
+            unitAdvances = tokens.map { ($0.text as NSString).size(withAttributes: [.font: font]).width }
+            unitAdvancesPointSize = pointSize
+            return unitAdvances
+        }
+
+        /// Tracking inserted before this token: only between tokens that touch and do not share a lookup.
+        private func gapBeforeToken(_ index: Int, spacing: CGFloat) -> CGFloat {
+            guard index > 0, spacing > 0 else { return 0 }
+            guard tokens[index].range.lowerBound == tokens[index - 1].range.upperBound else { return 0 }
+            guard lookupSurfaces.count == tokens.count else { return spacing }
+            if lookupSurfaces[index] == lookupSurfaces[index - 1] { return 0 }
+            return spacing
+        }
     }
 
     /// Shorts player stops. Compact and medium are shares of the page height;
@@ -200,6 +279,16 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     /// Line breakdowns open as a half-height sheet instead of a push. For hosts whose
     /// navigation stack isn't the clip's own (e.g. the clip feed inside onboarding).
     var presentsBreakdownAsSheet = false
+    /// Onboarding's real-clips step: just the video and the transcript, on the host's
+    /// background. No clip facts, transport bar, highlights, line breakdowns, Shorts grabber,
+    /// or side-by-side layout; a Short keeps one fixed size. A tap on the video plays and
+    /// pauses. Set before the view loads.
+    var isOnboardingStage = false
+    /// A word in the transcript was tapped (onboarding moves its directions along).
+    var onWordTapped: (() -> Void)?
+    /// The clip's payload, when the host already fetched it: used instead of fetching again.
+    /// Set before the view loads.
+    var preloadedPayload: ClipPayload?
     /// A feed page sits at an arbitrary offset in the feed's scroll view, so its own safe
     /// area wobbles mid-swipe; the feed passes its (stable) insets instead.
     var feedSafeAreaInsets: UIEdgeInsets? {
@@ -220,6 +309,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
     /// Feed autoplay: starts now, or as soon as the embed is ready.
     func startPlayback() {
+        applyPendingTranscriptScale()
         applyPreferredPlaybackRate()
         playerView.play()
         // Already playing (a resume that doesn't post a new state): count it once.
@@ -235,6 +325,42 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     func pausePlayback() {
         playerView.pause()
         dismissCallout(animated: false)
+    }
+
+    var isPlaybackActive: Bool { playerView.isPlaying }
+
+    /// Clip Replay experiment (`ClipRecordingViewController`): hides the transport bar,
+    /// clip info, resize grabber, and page chevron, and turns YouTube's controls off,
+    /// so a screen recording shows only the video and transcript. A tap on the video
+    /// still plays and pauses.
+    func setRecordingStage(_ recording: Bool, animated: Bool) {
+        guard isViewLoaded else { return }
+        dismissCallout(animated: false)
+        let alpha: CGFloat = recording ? 0 : 1
+        let chrome = { [self] in
+            transportBar.alpha = alpha
+            clipInfoLabel.alpha = alpha
+            resizeHandle.alpha = alpha
+        }
+        if animated {
+            UIView.animate(withDuration: 0.25, animations: chrome)
+        } else {
+            chrome()
+        }
+        seamChevron.isHidden = recording
+        playerView.setShowsControls(recording ? false : Self.showsYouTubeControls)
+    }
+
+    /// Back to the clip's first line, following the transcript from the top.
+    func restartFromBeginning(play: Bool) {
+        guard let payload, !payload.isDeprecated else { return }
+        resumeFollowingPlayback(scroll: false)
+        playerView.seek(to: payload.media.startSec)
+        if !rows.isEmpty { autoScroll(toRow: 0) }
+        if play {
+            applyPreferredPlaybackRate()
+            playerView.play()
+        }
     }
 
     private let clipID: String
@@ -418,7 +544,28 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     private let unavailableLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    private let lyricFont = UIFont.systemFont(ofSize: 22, weight: .regular)
+    /// Debug iPad-only size multiplier for the transcript; 1 everywhere else.
+    /// During a slider drag this is the live value; UserDefaults updates on release.
+    private var previewTranscriptScale: CGFloat?
+    private var transcriptScale: CGFloat {
+        if let previewTranscriptScale { return previewTranscriptScale }
+        return traitCollection.userInterfaceIdiom == .pad ? ExperimentSettings.clipTranscriptScale : 1
+    }
+    /// True while the size slider is showing skeleton line boxes instead of glyphs.
+    private var isPreviewingTranscriptScale = false
+    private var appliedTranscriptScale: CGFloat = 1
+    private var needsTranscriptScale = false
+    private var pendingTranscriptScale: CGFloat?
+    private var transcriptScaleApplyScheduled = false
+    private var pendingTranscriptScaleIsFinal = false
+    /// Bumped when a drag starts and when a size commits, so chunks for an older scale stop.
+    private var transcriptScaleGeneration = 0
+    private static let lyricFontSize: CGFloat = 22
+    private var lyricFont: UIFont { UIFont.systemFont(ofSize: Self.lyricFontSize * transcriptScale, weight: .regular) }
+
+    private func englishFont() -> UIFont {
+        UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15 * transcriptScale))
+    }
     private var showsFurigana = ClipPlayerViewController.prefersFurigana
     private var showsEnglish = ClipPlayerViewController.prefersEnglish
     private var loopsClip = true
@@ -456,8 +603,14 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         super.viewDidLoad()
         view.backgroundColor = ExperimentPalette.pageBackground
         navigationItem.largeTitleDisplayMode = .never
+        if isOnboardingStage { portraitDetent = .medium }
         configureLayout()
-        configureOptionsMenu()
+        if isOnboardingStage {
+            view.backgroundColor = .clear
+            [outerScrollView, transcriptPage, highlightsPage].forEach { $0.backgroundColor = .clear }
+        } else {
+            configureOptionsMenu()
+        }
         configurePlayerCallbacks()
         let backgroundTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped(_:)))
         backgroundTap.cancelsTouchesInView = false
@@ -515,6 +668,11 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         updateKaraokeAccent()
         playerView.preferredPlaybackRate = Self.preferredPlaybackRate
         playerView.load(videoID: videoID, startSeconds: startSec, showsControls: Self.showsYouTubeControls)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        applyPendingTranscriptScale()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -591,7 +749,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         transcriptPage.addSubview(playerBorderView)
 
         // The feed doesn't show the clip facts row; the player sits right under the safe area.
-        clipInfoLabel.isHidden = isInFeed
+        clipInfoLabel.isHidden = isInFeed || isOnboardingStage
 
         // Stacked, the transcript starts at the player's bottom edge (under the Shorts
         // grabber) and fades out there: lines never show above the player, and a
@@ -627,6 +785,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         }
 
         configureTransportBar()
+        transportBar.isHidden = isOnboardingStage
         configureSeamChevron()
         installHandoffCoordinator()
 
@@ -766,7 +925,10 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             transcriptFadeView.topAnchor.constraint(equalTo: infoEdgeContainer.bottomAnchor),
             transcriptFadeView.leadingAnchor.constraint(equalTo: transcriptPage.leadingAnchor),
             recenterButton.centerXAnchor.constraint(equalTo: transportBar.centerXAnchor),
-            recenterButton.bottomAnchor.constraint(equalTo: transportBar.topAnchor, constant: -4),
+            // Onboarding hides the transport bar: sit at the transcript's bottom edge instead.
+            isOnboardingStage
+                ? recenterButton.bottomAnchor.constraint(equalTo: transcriptPage.bottomAnchor, constant: -8)
+                : recenterButton.bottomAnchor.constraint(equalTo: transportBar.topAnchor, constant: -4),
             speedButton.leadingAnchor.constraint(equalTo: transportBar.leadingAnchor, constant: Self.horizontalInset),
             playPauseButton.trailingAnchor.constraint(equalTo: transportBar.trailingAnchor, constant: -Self.horizontalInset),
             elapsedLabel.centerXAnchor.constraint(equalTo: transportBar.centerXAnchor),
@@ -833,7 +995,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
     /// Activates the stacked or side-by-side constraints for the current window and clip shape.
     private func applyPlayerLayout() {
-        let usesResizeHandle = isPortraitLayout && !isSideBySideLayout
+        let usesResizeHandle = isPortraitLayout && !isSideBySideLayout && !isOnboardingStage
         NSLayoutConstraint.deactivate(
             landscapePlayerConstraints + portraitPlayerConstraints
                 + stackedLayoutConstraints + sideBySideLayoutConstraints
@@ -1063,7 +1225,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     private var wantsSideBySideLayout: Bool? {
         let size = view.bounds.size
         guard size.width > 0, size.height > 0 else { return nil }
-        guard size.width >= Self.sideBySideMinWidth else { return false }
+        guard size.width >= Self.sideBySideMinWidth, !isOnboardingStage else { return false }
         // Landscape windows only: a portrait iPad stacks the player over the transcript.
         return size.width > size.height
     }
@@ -1090,7 +1252,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         guard (notification.object as AnyObject?) !== self,
               let stored = UserDefaults.standard.string(forKey: Self.portraitDetentKey),
               let detent = PortraitDetent(rawValue: stored),
-              detent != portraitDetent else { return }
+              detent != portraitDetent, !isOnboardingStage else { return }
         portraitDetent = detent
         guard isViewLoaded, isPortraitLayout, !isSideBySideLayout else { return }
         updatePortraitPlayerHeight()
@@ -1101,7 +1263,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     /// Adds or removes the ambient backdrop (Shorts and landscape) when the experiment is on.
     private func updateAmbientVideo() {
         guard isViewLoaded else { return }
-        let wants = ClipAmbientSettings.isEnabled
+        let wants = ClipAmbientSettings.isEnabled && !isOnboardingStage
         if wants, ambientBackdrop == nil {
             let backdrop = ClipAmbientBackdropView()
             if let videoID = loadedMedia?.videoID { backdrop.loadThumbnail(videoID: videoID) }
@@ -1201,6 +1363,11 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     private func openClipFromSameVideo(_ clip: ClipSummary) {
         dismiss(animated: true) { [weak self] in
             guard let self else { return }
+            guard FreeClipAllowance.canPlay(clip.clipID) else {
+                ProGate.presentPaywall(from: self, placement: .clip)
+                return
+            }
+            FreeClipAllowance.grant(clip.clipID)
             let player = ClipPlayerViewController(clipID: clip.clipID, preview: clip)
             player.analyticsSource = ClipAnalytics.moreFromVideo
             player.allowsExploring = self.allowsExploring
@@ -1246,6 +1413,52 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         }
         present(nav, animated: true)
     }
+
+    #if DEBUG
+    /// Popover slider that live-resizes the transcript. The options menu is rebuilt each time it
+    /// opens, so its percentage subtitle stays current.
+    private func presentTranscriptSizeSlider() {
+        guard presentedViewController == nil else { return }
+        dismissCallout(animated: false)
+        let slider = ClipTextSizeSliderViewController { [weak self] scale, isFinal in
+            guard let self else { return }
+            // Several slider steps in one run-loop pass collapse into a single apply.
+            self.pendingTranscriptScale = scale
+            self.pendingTranscriptScaleIsFinal = self.pendingTranscriptScaleIsFinal || isFinal
+            guard !self.transcriptScaleApplyScheduled else { return }
+            self.transcriptScaleApplyScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.transcriptScaleApplyScheduled = false
+                guard let pending = self.pendingTranscriptScale else { return }
+                let final = self.pendingTranscriptScaleIsFinal
+                self.pendingTranscriptScale = nil
+                self.pendingTranscriptScaleIsFinal = false
+                if final {
+                    self.previewTranscriptScale = nil
+                    ExperimentSettings.clipTranscriptScale = pending
+                } else {
+                    self.previewTranscriptScale = pending
+                }
+                self.applyTranscriptScale(final: final)
+                // Neighbour pages defer anyway; only tell them once the drag ends.
+                if final {
+                    NotificationCenter.default.post(name: Self.textDisplayDidChange, object: self)
+                }
+            }
+        }
+        slider.modalPresentationStyle = .popover
+        slider.preferredContentSize = CGSize(width: 320, height: 110)
+        if let popover = slider.popoverPresentationController {
+            // The options button belongs to the feed host, so anchor near the top-trailing corner.
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.maxX - 44, y: view.safeAreaInsets.top, width: 44, height: 44)
+            popover.permittedArrowDirections = [.up]
+            popover.delegate = slider
+        }
+        present(slider, animated: true)
+    }
+    #endif
 
     private func applyPlayerOrientation(portrait: Bool) {
         isPortraitLayout = portrait
@@ -1515,7 +1728,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
     /// Clip facts row between the nav bar and the player's top edge.
     private var infoRowHeight: CGFloat {
-        if isInFeed { return Self.infoRowBottomPadding }
+        if isInFeed || isOnboardingStage { return Self.infoRowBottomPadding }
         return Self.infoRowTopPadding + ceil(clipInfoLabel.font.lineHeight) + Self.infoRowBottomPadding
     }
 
@@ -1548,7 +1761,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             (scrollView, UIEdgeInsets(
                 top: Self.transcriptFadeHeight,
                 left: 0,
-                bottom: safeBottom + Self.transportBarVerticalPadding * 2 + Self.transportButtonSize + 16,
+                bottom: safeBottom + (isOnboardingStage ? 0 : Self.transportBarVerticalPadding * 2 + Self.transportButtonSize) + 16,
                 right: 0
             )),
             // Dialogue highlights page: clear the nav bar, the resting up-chevron, and a 4 pt band.
@@ -1891,6 +2104,16 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         ) { [weak self] _ in
             self?.presentAmbientTuning()
         })
+        if traitCollection.userInterfaceIdiom == .pad {
+            let percent = Int((ExperimentSettings.clipTranscriptScale * 100).rounded())
+            experiments.append(UIAction(
+                title: "Transcript Size…",
+                subtitle: "\(percent)%",
+                image: UIImage(systemName: "textformat.size")
+            ) { [weak self] _ in
+                self?.presentTranscriptSizeSlider()
+            })
+        }
         #endif
         elements.append(UIMenu(title: "Experiments", options: .displayInline, children: experiments))
         // For a player that's stuck or blank (it also reloads itself when it can tell).
@@ -1950,7 +2173,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
     private func updateSpeedButton() {
         let rate = Self.preferredPlaybackRate
-        let title = String(format: "%.1f×", rate)
+        let title = String(format: "%.1fx", rate)
         speedButton.configuration?.attributedTitle = AttributedString(
             title,
             attributes: AttributeContainer([
@@ -1975,6 +2198,10 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     // MARK: - Loading
 
     private func load() {
+        if let preloadedPayload, preloadedPayload.clipID == clipID {
+            apply(preloadedPayload)
+            return
+        }
         spinner.startAnimating()
         statusLabel.text = nil
         Task { [weak self] in
@@ -2086,7 +2313,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             if let english = sentence.textEN?.trimmingCharacters(in: .whitespacesAndNewlines), !english.isEmpty {
                 let label = UILabel()
                 label.text = english
-                label.font = .preferredFont(forTextStyle: .subheadline)
+                label.font = englishFont()
                 label.adjustsFontForContentSizeCategory = true
                 label.textColor = .secondaryLabel
                 label.numberOfLines = 0
@@ -2144,7 +2371,8 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 breakdownButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             ])
 
-            let container = UIStackView(arrangedSubviews: [textColumn, breakdownButton])
+            // Onboarding keeps to words: no line breakdowns.
+            let container = UIStackView(arrangedSubviews: isOnboardingStage ? [textColumn] : [textColumn, breakdownButton])
             container.axis = .horizontal
             container.alignment = .center
             container.spacing = 4
@@ -2157,7 +2385,9 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 textLeading: textLeading,
                 englishLabel: englishLabel,
                 tokenRanges: mapped.ranges,
-                japaneseTokens: mapped.japaneseTokens
+                japaneseTokens: mapped.japaneseTokens,
+                textCache: RowTextCache(sentence: sentence.textJP, japaneseTokens: mapped.japaneseTokens),
+                builtScale: transcriptScale
             )
             configureText(row)
             rows.append(row)
@@ -2173,6 +2403,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         timeline.sort { $0.start < $1.start }
         activeToken = nil
         activeSentence = nil
+        appliedTranscriptScale = transcriptScale
         captionToken = nil
         updateCaptionOverlay()
         updateRowEmphasis()
@@ -2186,8 +2417,8 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         let highlights = payload.learningHighlights
         let hasHighlights = !highlights.isEmpty
         let usesSheet = Self.highlightsInSheet || isInFeed
-        hasHighlightsPage = hasHighlights && !usesSheet
-        highlightsButton.isHidden = !(hasHighlights && usesSheet)
+        hasHighlightsPage = hasHighlights && !usesSheet && !isOnboardingStage
+        highlightsButton.isHidden = !(hasHighlights && usesSheet) || isOnboardingStage
         if hasHighlightsPage {
             highlightsView.configure(highlights: highlights)
         }
@@ -2267,26 +2498,26 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     }
 
     private func configureText(_ row: Row) {
-        if let japaneseTokens = row.japaneseTokens {
-            row.textView.configure(
-                sentence: row.sentence.textJP,
-                lyricFont: lyricFont,
-                japaneseTokens: japaneseTokens,
-                showsFurigana: showsFurigana
-            )
-        } else {
-            row.textView.configure(
-                sentence: row.sentence.textJP,
-                lyricFont: lyricFont,
-                showsFurigana: showsFurigana
-            )
-        }
+        let cache = row.textCache
+        row.textView.configure(
+            sentence: row.sentence.textJP,
+            lyricFont: lyricFont,
+            tokens: cache.tokens,
+            lookupSurfaces: cache.lookupSurfaces,
+            showsFurigana: showsFurigana,
+            applyRuby: showsFurigana
+                ? { JapaneseFuriganaBuilder.applyFurigana(to: $0, text: $1, font: $2, annotations: cache.furigana(for: $1)) }
+                : nil,
+            // CMS (or tokenizer) tokens are real words: a one-word line like 正解 must not
+            // be split into per-character taps.
+            preservesTokenBoundaries: true
+        )
         // The inset depends on font size and furigana, so refresh it every time.
         row.textLeading.constant = -row.textView.textContainerInset.left
     }
 
     /// Surfaces located left to right in `text` (same rule as DialogueTokenSync).
-    private static func mapTokens(
+    static func mapTokens(
         _ surfaces: [String],
         onto text: String
     ) -> (ranges: [NSRange?], japaneseTokens: [JapaneseToken]?) {
@@ -2441,6 +2672,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         } else if tokenChanged, let nextToken {
             // Same line, next word: follow the marker as the line wraps.
             followKaraokeLine(row: nextToken.sentence)
+            updateRecenterArrow()
         }
     }
 
@@ -2543,17 +2775,23 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         }
     }
 
-    /// Points the recenter arrow up when the spoken line is above the visible
-    /// transcript (or above its middle), down otherwise.
+    /// Points the recenter arrow from the pill toward the highlighted word: up when the
+    /// word (or, between words, the spoken line) sits above the pill, down otherwise.
     private func updateRecenterArrow() {
         guard !isFollowingPlayback else { return }
         let row = activeSentence ?? 0
         guard rows.indices.contains(row) else { return }
-        let rowFrame = rows[row].container.convert(rows[row].container.bounds, to: scrollView)
-        let inset = scrollView.adjustedContentInset
-        let visibleTop = scrollView.contentOffset.y + inset.top
-        let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - inset.bottom
-        let pointsUp = rowFrame.midY < (visibleTop + visibleBottom) / 2
+        let targetY: CGFloat
+        if activeToken?.sentence == row,
+           let line = rows[row].textView.karaokeLineFragmentRectsInTextView().first {
+            targetY = rows[row].textView.convert(line, to: scrollView).midY
+        } else {
+            targetY = rows[row].textView.convert(rows[row].textView.bounds, to: scrollView).midY
+        }
+        guard let pillParent = recenterButton.superview else { return }
+        // `center` ignores the pill's hidden scale/offset transform.
+        let pillY = pillParent.convert(recenterButton.center, to: scrollView).y
+        let pointsUp = targetY < pillY
         guard pointsUp != recenterPointsUp else { return }
         recenterPointsUp = pointsUp
         // The glyph stays `arrow.down`; flipping it 180° swings the arrow toward the line.
@@ -2627,6 +2865,185 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     @objc private func textDisplayChangedElsewhere() {
         applyFurigana(Self.prefersFurigana)
         applyEnglish(Self.prefersEnglish, animated: false)
+        // Feed neighbours sit in the pager (in the window) and never get viewWillAppear on
+        // a swipe, so they wait for `startPlayback()`; the page that moved the slider has
+        // already applied it. Pages not in the window wait for viewWillAppear.
+        if isInFeed || viewIfLoaded?.window == nil {
+            needsTranscriptScale = true
+        } else {
+            applyTranscriptScale(final: true)
+        }
+    }
+
+    private func applyPendingTranscriptScale() {
+        guard needsTranscriptScale else { return }
+        needsTranscriptScale = false
+        applyTranscriptScale(final: true)
+    }
+
+    /// Re-sizes the transcript after the debug text-size slider moves. While the finger is down,
+    /// every row shows skeleton line boxes at an estimated height. On release, the on-screen rows
+    /// get real glyphs immediately and the rest finish in small chunks.
+    private func applyTranscriptScale(final: Bool) {
+        let scale = transcriptScale
+        if !final {
+            presentTranscriptScalePreview(scale)
+            return
+        }
+        let stale = rows.indices.filter { abs(rows[$0].builtScale - scale) > 0.0001 }
+        appliedTranscriptScale = scale
+        guard !stale.isEmpty else {
+            cancelTranscriptScalePreview(restoreGlyphs: true)
+            return
+        }
+        // Leave skeletons on rows that are not configured yet so this layout pass does not
+        // measure their old glyphs. `configure` drops the skeleton as each row is rebuilt.
+        cancelTranscriptScalePreview(restoreGlyphs: false)
+        transcriptScaleGeneration += 1
+        let generation = transcriptScaleGeneration
+        dismissCallout(animated: false)
+        // Reconfiguring drops the karaoke marker; re-apply on the next tick.
+        activeToken = nil
+
+        let near = Set(nearbyRowIndices())
+        let first = stale.filter { near.contains($0) }
+        reconfigureRows(first, anchorRows: first, scale: scale)
+
+        let nearSet = Set(first)
+        let remaining = stale.filter { !nearSet.contains($0) }
+        let lastNear = near.max() ?? -1
+        // Below the screen first, then above (closest to the screen first).
+        let ordered = remaining.filter { $0 > lastNear }.sorted()
+            + remaining.filter { $0 <= lastNear }.sorted(by: >)
+        applyTranscriptScaleChunk(ordered[...], scale: scale, generation: generation)
+    }
+
+    /// Skeleton line boxes for every row at `scale`. No attributed-string rebuild and no Core Text.
+    private func presentTranscriptScalePreview(_ scale: CGFloat) {
+        if !isPreviewingTranscriptScale {
+            isPreviewingTranscriptScale = true
+            // Drop a chunk still finishing the previous size.
+            transcriptScaleGeneration += 1
+            dismissCallout(animated: false)
+        }
+        appliedTranscriptScale = scale
+        let anchor = transcriptAnchor(among: [])
+        let english = englishFont()
+        let font = lyricFont
+        for row in rows {
+            let width = row.textView.scalePreviewContentWidth(font: font, showsFurigana: showsFurigana)
+            let widths = row.textCache.previewLineWidths(
+                scale: scale,
+                contentWidth: width,
+                tokenSpacing: Self.tokenSpacing,
+                unitPointSize: Self.lyricFontSize
+            )
+            let fractions = widths.map { width > 1 ? min(1, $0 / width) : 1 }
+            row.textView.setScalePreview(
+                lineWidthFractions: fractions,
+                font: font,
+                showsFurigana: showsFurigana
+            )
+            row.englishLabel?.font = english
+            row.textLeading.constant = -row.textView.textContainerInset.left
+        }
+        stack.layoutIfNeeded()
+        scrollView.layoutIfNeeded()
+        if isFollowingPlayback, let activeSentence {
+            autoScroll(toRow: activeSentence, onlyIfNeeded: true)
+        } else if let anchor {
+            restoreTranscriptAnchor(anchor)
+        }
+    }
+
+    /// Ends the skeleton. `restoreGlyphs` redraws text that is already at `scale`; otherwise
+    /// the rows keep their boxes until `configure` replaces them.
+    private func cancelTranscriptScalePreview(restoreGlyphs: Bool) {
+        guard isPreviewingTranscriptScale else { return }
+        isPreviewingTranscriptScale = false
+        guard restoreGlyphs else { return }
+        for row in rows {
+            row.textView.clearScalePreview()
+        }
+        stack.layoutIfNeeded()
+        scrollView.layoutIfNeeded()
+    }
+
+    private func applyTranscriptScaleChunk(_ pending: ArraySlice<Int>, scale: CGFloat, generation: Int) {
+        guard !pending.isEmpty, generation == transcriptScaleGeneration else { return }
+        let chunk = Array(pending.prefix(6))
+        let rest = pending.dropFirst(chunk.count)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, generation == self.transcriptScaleGeneration else { return }
+            self.reconfigureRows(chunk, anchorRows: self.nearbyRowIndices(tight: true), scale: scale)
+            self.applyTranscriptScaleChunk(rest, scale: scale, generation: generation)
+        }
+    }
+
+    /// Reconfigures `indices` at `scale`, then lays out and keeps an on-screen row where it was.
+    private func reconfigureRows(_ indices: [Int], anchorRows: [Int], scale: CGFloat) {
+        guard !indices.isEmpty else { return }
+        let anchor = transcriptAnchor(among: anchorRows)
+        let english = englishFont()
+        for index in indices where rows.indices.contains(index) {
+            configureText(rows[index])
+            rows[index].englishLabel?.font = english
+            rows[index].builtScale = scale
+        }
+        stack.layoutIfNeeded()
+        scrollView.layoutIfNeeded()
+        if isFollowingPlayback, let activeSentence {
+            autoScroll(toRow: activeSentence, onlyIfNeeded: true)
+        } else if let anchor {
+            restoreTranscriptAnchor(anchor)
+        }
+    }
+
+    /// Rows on screen, or (default) within about half a screen above and below it. The active
+    /// line is always included.
+    private func nearbyRowIndices(tight: Bool = false) -> [Int] {
+        let inset = scrollView.adjustedContentInset
+        let visible = CGRect(
+            x: 0,
+            y: scrollView.contentOffset.y + inset.top,
+            width: scrollView.bounds.width,
+            height: max(0, scrollView.bounds.height - inset.top - inset.bottom)
+        )
+        let area = tight ? visible : visible.insetBy(dx: 0, dy: -visible.height / 2)
+        var result = rows.indices.filter { area.intersects(scrollView.convert(rows[$0].container.frame, from: stack)) }
+        if !tight, let activeSentence, rows.indices.contains(activeSentence), !result.contains(activeSentence) {
+            result.append(activeSentence)
+        }
+        return result
+    }
+
+    /// The active row when on screen, else the first on-screen row, with its distance from the
+    /// top of the visible area.
+    private func transcriptAnchor(among candidates: [Int]) -> (index: Int, offset: CGFloat)? {
+        let onScreen = nearbyRowIndices(tight: true)
+        let pool = candidates.isEmpty ? onScreen : candidates
+        let index: Int
+        if let activeSentence, onScreen.contains(activeSentence), pool.contains(activeSentence) || candidates.isEmpty {
+            index = activeSentence
+        } else if let firstOnScreen = onScreen.sorted().first {
+            index = firstOnScreen
+        } else {
+            return nil
+        }
+        let y = scrollView.convert(rows[index].container.frame, from: stack).minY
+        return (index, y - scrollView.contentOffset.y)
+    }
+
+    private func restoreTranscriptAnchor(_ anchor: (index: Int, offset: CGFloat)) {
+        guard rows.indices.contains(anchor.index) else { return }
+        let inset = scrollView.adjustedContentInset
+        let newY = scrollView.convert(rows[anchor.index].container.frame, from: stack).minY
+        let minOffset = -inset.top
+        let maxOffset = max(minOffset, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+        let target = min(maxOffset, max(minOffset, newY - anchor.offset))
+        if abs(target - scrollView.contentOffset.y) > 0.5 {
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: target), animated: false)
+        }
     }
 
     private func applyFurigana(_ shows: Bool) {
@@ -2761,6 +3178,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         // "Pause on Word Tap" off: the video plays on under the definition (auto-scroll
         // holds while it's open; see `autoScroll(toRow:)`).
         if Self.wordTapPauses { playerView.pause() }
+        onWordTapped?()
 
         let row = rows[rowIndex]
         let fragments = row.textView.mergedWordLineFragmentRectsInTextView(forTokenIndex: tokenIndex)
@@ -2830,7 +3248,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 keepsTappedFormAsHeadword: true,
                 ranksSenses: true,
                 floating: Self.floatingSheetStyle,
-                analyticsSource: ClipAnalytics.clip,
+                analyticsSource: self.isOnboardingStage ? ClipAnalytics.onboarding : ClipAnalytics.clip,
                 from: self
             )
         }

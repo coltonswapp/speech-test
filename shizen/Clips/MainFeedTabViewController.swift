@@ -9,6 +9,7 @@
 //  clip menu. The collapse button comes back out.
 //
 //  The feed is built the first time the tab becomes active, so launch loads no players.
+//  It serves the learner's level (`ClipFeedLevel`) and is rebuilt when that changes.
 //
 
 import UIKit
@@ -43,6 +44,12 @@ final class MainFeedTabViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = ExperimentPalette.pageBackground
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(feedLevelDidChange),
+            name: ClipFeedLevel.didChange,
+            object: nil
+        )
     }
 
     /// Called by `MainViewController` when this page becomes (or stops being) the nearest page.
@@ -120,7 +127,11 @@ final class MainFeedTabViewController: UIViewController {
     // MARK: - Feed
 
     private func installFeed() {
-        let feed = ClipFeedViewController(learnerLevel: nil, presentation: .mainTab)
+        let feed = ClipFeedViewController(
+            learnerLevel: nil,
+            feedLevel: ClipFeedLevel.level,
+            presentation: .mainTab
+        )
         feed.analyticsSource = ClipAnalytics.mainTab
         feed.onClipChanged = { [weak self] in
             // A new clip restarts the countdown (e.g. after collapsing back to the tabs).
@@ -139,5 +150,23 @@ final class MainFeedTabViewController: UIViewController {
             feed.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         feed.didMove(toParent: self)
+    }
+
+    /// Drops the feed so the next one starts at the new level: now if the tab is
+    /// showing, else when it next becomes active.
+    @objc private func feedLevelDidChange() {
+        guard let feed else { return }
+        feed.setActive(false)
+        feed.willMove(toParent: nil)
+        feed.view.removeFromSuperview()
+        feed.removeFromParent()
+        self.feed = nil
+        if isImmersive { setImmersive(false, animated: false) }
+        if isActive {
+            installFeed()
+            self.feed?.setActive(true)
+            scheduleImmersive()
+        }
+        onClipMenuChanged?()
     }
 }

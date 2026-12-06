@@ -673,6 +673,7 @@ extension JapaneseTokenizer {
             result.append(contentsOf: splitMixedKanjiKanaRuby(resolved, in: text))
         }
         result = applyNumeralCounterSoundChanges(result, in: text)
+        result = overlayCounterReadings(result, tokens: tokenAnnotations, text: text)
         furiganaAnnotationsCache.setObject(
             FuriganaAnnotationsBox(result.map { (reading: $0.reading, nsRange: NSRange($0.range, in: text)) }),
             forKey: cacheKey
@@ -1024,6 +1025,30 @@ extension JapaneseTokenizer {
             }
         }
         return out
+    }
+
+    /// Replaces the ruby on number + counter spans (七日 なのか, 7日 なのか, 三本 さんぼん)
+    /// with readings from `JapaneseCounterReading`. A span is skipped when another ruby
+    /// straddles its edge, so a merged compound is never cut in half.
+    private static func overlayCounterReadings(
+        _ annotations: [FuriganaAnnotation],
+        tokens: [Annotation],
+        text: String
+    ) -> [FuriganaAnnotation] {
+        let spans = JapaneseCounterReading.spans(in: tokens, text: text).filter { span in
+            !annotations.contains { a in
+                a.range.overlaps(span.range)
+                    && (a.range.lowerBound < span.range.lowerBound || a.range.upperBound > span.range.upperBound)
+            }
+        }
+        guard !spans.isEmpty else { return annotations }
+        var out = annotations.filter { a in !spans.contains { $0.range.overlaps(a.range) } }
+        for span in spans {
+            out += span.isWholeToken
+                ? span.annotations.flatMap { splitMixedKanjiKanaRuby($0, in: text) }
+                : span.annotations
+        }
+        return out.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
     private static func startsWithNumeral(_ s: String) -> Bool {

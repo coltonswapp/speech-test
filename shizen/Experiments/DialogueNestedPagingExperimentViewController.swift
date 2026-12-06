@@ -708,7 +708,7 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
 
     private func makeDialogueMenu() -> UIMenu {
         let displayOptions: [(DialogueTranscriptDisplayMode, String, String)] = [
-            (.full, "Japanese · swipe for English", "text.bubble"),
+            (.full, "Japanese + English", "text.bubble"),
             (.japaneseOnly, "Hide English", "eye.slash"),
             (.reveal, "Reveal Mode", "hand.tap"),
         ]
@@ -791,6 +791,10 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
         learnerItems.append(dictionarySearch)
 
         var children: [UIMenuElement] = [UIMenu(options: .displayInline, children: learnerItems)]
+        // Speed stays on the bottom-left button; the dialogue's other options live here.
+        if let playbackOptions = dialogueViewController?.makeHostOptionsMenuElements(), !playbackOptions.isEmpty {
+            children.append(UIMenu(options: .displayInline, children: playbackOptions))
+        }
         if LLMGatewayClient.isAvailable, contentQASceneContext != nil {
             let report = UIAction(
                 title: "Report a problem",

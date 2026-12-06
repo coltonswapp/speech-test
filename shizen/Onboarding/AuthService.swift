@@ -4,6 +4,7 @@ import FirebaseAuth
 import FirebaseCore
 import Foundation
 import GoogleSignIn
+import os
 import UIKit
 
 enum AuthProvider: String {
@@ -24,6 +25,7 @@ enum AuthServiceError: LocalizedError {
     case missingIDToken
     case invalidAppleResponse
     case notSignedIn
+    case unsupportedProvider
 
     var errorDescription: String? {
         switch self {
@@ -39,6 +41,8 @@ enum AuthServiceError: LocalizedError {
             return "Apple Sign-In returned an incomplete credential."
         case .notSignedIn:
             return "A signed-in account is required."
+        case .unsupportedProvider:
+            return "This account doesn’t use Apple or Google sign-in, so it can’t be confirmed here."
         }
     }
 }
@@ -71,6 +75,12 @@ final class AuthService: NSObject {
         return AuthAccount(title: "Account", subtitle: provider, isSignedIn: true)
     }
 
+    /// The provider account deletion confirms with: Apple when linked, else Google.
+    var signInProvider: AuthProvider? {
+        guard let user = Auth.auth().currentUser, !user.isAnonymous else { return nil }
+        return try? Self.deletionProvider(for: user)
+    }
+
     var accountCreationDate: Date? {
         guard let user = Auth.auth().currentUser, !user.isAnonymous else { return nil }
         return user.metadata.creationDate
@@ -84,8 +94,17 @@ final class AuthService: NSObject {
     private var authStateHandle: AuthStateDidChangeListenerHandle?
     private var currentNonce: String?
     private var appleSignInContinuation: CheckedContinuation<Bool, Error>?
+    private var appleReauthContinuation: CheckedContinuation<AppleReauthResponse, Error>?
     private var appleAuthorizationController: ASAuthorizationController?
     private weak var presentingWindow: UIWindow?
+    private let logger = Logger(subsystem: "com.swappfunc.shizen", category: "Auth")
+
+    /// A fresh Sign in with Apple, for confirming the account before deleting it.
+    private struct AppleReauthResponse: Sendable {
+        let idToken: String
+        let rawNonce: String
+        let authorizationCode: String?
+    }
 
     private override init() {
         super.init()
@@ -182,6 +201,153 @@ final class AuthService: NSObject {
         syncUser(nil)
     }
 
+    // MARK: - Account deletion
+
+    /// Deletes the signed-in account (App Store guideline 5.1.1(v)). In order: signs in again with the
+    /// account's provider, deletes `users/{uid}` and its subcollections, revokes Sign in with Apple,
+    /// deletes the Firebase user, then clears what this device kept for it and signs out.
+    ///
+    /// Throws `AuthServiceError.canceled` when the learner backs out of the sign-in sheet; nothing has
+    /// changed then. Any failure before the Firebase user is deleted leaves them signed in.
+    func deleteAccount(presenting viewController: UIViewController) async throws {
+        guard let user = Auth.auth().currentUser, !user.isAnonymous else {
+            throw AuthServiceError.notSignedIn
+        }
+        let uid = user.uid
+        let provider = try Self.deletionProvider(for: user)
+
+        let appleAuthorizationCode = try await reauthenticate(user, provider: provider, presenting: viewController)
+
+        LearnerFirestore.isPausedForAccountDeletion = true
+        defer { LearnerFirestore.isPausedForAccountDeletion = false }
+        try await LearnerFirestore.deleteUserData(uid: uid)
+
+        if provider == .apple {
+            if let appleAuthorizationCode {
+                do {
+                    try await Auth.auth().revokeToken(withAuthorizationCode: appleAuthorizationCode)
+                } catch {
+                    // The data is already gone; finish the deletion rather than strand the account.
+                    logger.error("Apple token revoke failed: \(error.localizedDescription, privacy: .public)")
+                }
+            } else {
+                logger.error("Apple reauth returned no authorization code; skipping token revoke")
+            }
+        }
+
+        do {
+            try await user.delete()
+        } catch let error where Self.requiresRecentLogin(error) {
+            _ = try await reauthenticate(user, provider: provider, presenting: viewController)
+            try await user.delete()
+        }
+
+        if provider == .google {
+            // Revokes the app's Google grant; signs Google out as well.
+            try? await GIDSignIn.sharedInstance.disconnect()
+        }
+        clearLocalData(forDeletedUserId: uid)
+    }
+
+    /// Signs in again with the account's provider. Returns Apple's new authorization code, for revoking.
+    private func reauthenticate(
+        _ user: User,
+        provider: AuthProvider,
+        presenting viewController: UIViewController
+    ) async throws -> String? {
+        switch provider {
+        case .apple:
+            let response = try await requestAppleReauth(presenting: viewController)
+            let credential = OAuthProvider.appleCredential(
+                withIDToken: response.idToken,
+                rawNonce: response.rawNonce,
+                fullName: nil
+            )
+            try await user.reauthenticate(with: credential)
+            return response.authorizationCode
+
+        case .google:
+            applyGoogleConfigurationIfAvailable()
+            guard googleClientID() != nil, GIDSignIn.sharedInstance.configuration != nil else {
+                throw AuthServiceError.missingGoogleClientID
+            }
+            let credential: AuthCredential
+            do {
+                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: viewController, hint: user.email)
+                guard let idToken = result.user.idToken?.tokenString else {
+                    throw AuthServiceError.missingIDToken
+                }
+                credential = GoogleAuthProvider.credential(
+                    withIDToken: idToken,
+                    accessToken: result.user.accessToken.tokenString
+                )
+            } catch let error as AuthServiceError {
+                throw error
+            } catch {
+                throw Self.mappedGoogleError(error)
+            }
+            try await user.reauthenticate(with: credential)
+            return nil
+        }
+    }
+
+    /// A Sign in with Apple sheet with a new nonce and no scopes, answered by the delegate below.
+    private func requestAppleReauth(presenting viewController: UIViewController) async throws -> AppleReauthResponse {
+        guard let window = viewController.view.window ?? Self.keyWindow() else {
+            throw AuthServiceError.missingPresentingViewController
+        }
+        presentingWindow = window
+
+        let nonce = Self.randomNonceString()
+        currentNonce = nonce
+
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.nonce = Self.sha256(nonce)
+
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        appleAuthorizationController = controller
+
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AppleReauthResponse, Error>) in
+            appleReauthContinuation = continuation
+            controller.performRequests()
+        }
+    }
+
+    /// Same bookkeeping as `signOut()` (assigning nil also resets analytics and logs RevenueCat out),
+    /// plus everything this device kept for the deleted account, so a later sign-up starts fresh.
+    private func clearLocalData(forDeletedUserId uid: String) {
+        GIDSignIn.sharedInstance.signOut()
+        // Deleting the user already signed Firebase out.
+        try? Auth.auth().signOut()
+        OnboardingStore.forgetUser(uid)
+        ProMembership.removeState(forUserId: uid)
+        FreeClipAllowance.removeGrant(forUserId: uid)
+        PurchaseAnalytics.clearLastState()
+        ClipSeenStore.clear()
+        ClipFeedLevel.clear()
+        ClipRatingMemory.clear()
+        RecentDictionarySearchesStore.clear()
+        VocabReviewSettings.reset()
+        UserProfileStore.shared.clear()
+        syncUser(nil)
+    }
+
+    /// Apple first, since only Apple has a token to revoke.
+    private static func deletionProvider(for user: User) throws -> AuthProvider {
+        let providers = Set(user.providerData.map(\.providerID))
+        if providers.contains("apple.com") { return .apple }
+        if providers.contains("google.com") { return .google }
+        throw AuthServiceError.unsupportedProvider
+    }
+
+    private static func requiresRecentLogin(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == AuthErrors.domain
+            && nsError.code == AuthErrorCode.requiresRecentLogin.rawValue
+    }
+
     @discardableResult
     func handleOpenURL(_ url: URL) -> Bool {
         GIDSignIn.sharedInstance.handle(url)
@@ -228,6 +394,7 @@ final class AuthService: NSObject {
             } else {
                 Analytics.reset()
             }
+            SubscriptionService.userDidChange(next)
             NotificationCenter.default.post(name: Self.userDidChangeNotification, object: self)
         }
         Task { await UserProfileStore.shared.flushSavedBufferIfNeeded() }
@@ -264,6 +431,23 @@ final class AuthService: NSObject {
         appleAuthorizationController = nil
         currentNonce = nil
         continuation.resume(with: result)
+    }
+
+    private func finishAppleReauth(_ result: Result<AppleReauthResponse, Error>) {
+        guard let continuation = appleReauthContinuation else { return }
+        appleReauthContinuation = nil
+        appleAuthorizationController = nil
+        currentNonce = nil
+        continuation.resume(with: result)
+    }
+
+    /// Fails whichever Apple request is waiting: a deletion reauth or a sign-in.
+    private func failAppleRequest(_ error: Error) {
+        if appleReauthContinuation != nil {
+            finishAppleReauth(.failure(error))
+        } else {
+            finishAppleSignIn(.failure(error))
+        }
     }
 
     private static func mappedGoogleError(_ error: Error) -> Error {
@@ -307,7 +491,16 @@ extension AuthService: ASAuthorizationControllerDelegate {
               let appleIDToken = appleIDCredential.identityToken,
               let idTokenString = String(data: appleIDToken, encoding: .utf8)
         else {
-            finishAppleSignIn(.failure(AuthServiceError.invalidAppleResponse))
+            failAppleRequest(AuthServiceError.invalidAppleResponse)
+            return
+        }
+
+        if appleReauthContinuation != nil {
+            finishAppleReauth(.success(AppleReauthResponse(
+                idToken: idTokenString,
+                rawNonce: nonce,
+                authorizationCode: appleIDCredential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+            )))
             return
         }
 
@@ -328,10 +521,10 @@ extension AuthService: ASAuthorizationControllerDelegate {
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         if let authError = error as? ASAuthorizationError, authError.code == .canceled {
-            finishAppleSignIn(.failure(AuthServiceError.canceled))
+            failAppleRequest(AuthServiceError.canceled)
             return
         }
-        finishAppleSignIn(.failure(error))
+        failAppleRequest(error)
     }
 }
 

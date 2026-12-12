@@ -413,14 +413,19 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
             }
 
         case .ended, .cancelled, .failed:
-            let swipedUp = gesture.state == .ended && isUpwardDrag && isPastSwipeUpThreshold
+            // A quick upward flick counts even when it is short of the distance threshold.
+            let flickedUp = isUpwardDrag && !isPastSwipeUpThreshold && velocity.y <= -minimumSwipeVelocity
+            let swipedUp = gesture.state == .ended && isUpwardDrag && (isPastSwipeUpThreshold || flickedUp)
+            if swipedUp, flickedUp {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+            }
             isPastSwipeUpThreshold = false
             isSwipeUpLocked = false
             let fraction = abs(translation.x) / width
             let shouldDismiss = !isUpwardDrag
                 && (fraction >= minimumDismissFraction || abs(velocity.x) >= minimumSwipeVelocity)
             if swipedUp {
-                raiseFrontCard(card)
+                raiseFrontCard(card, fingerVelocityY: velocity.y)
                 delegate?.flashcardStack(self, didSwipeUpCardAt: currentIndex)
             } else if shouldDismiss {
                 let direction: FlashcardSwipeDirection = translation.x >= 0 ? .right : .left
@@ -436,7 +441,9 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Lifts the card so its bottom sits just inside the top of a medium-detent sheet (about half the window).
-    private func raiseFrontCard(_ card: UIView) {
+    /// `fingerVelocityY` is the gesture's vertical velocity in pt/s at release, so the card keeps
+    /// the flick's momentum into the raise instead of restarting from rest.
+    private func raiseFrontCard(_ card: UIView, fingerVelocityY: CGFloat = 0) {
         isFrontCardRaised = true
         var lift: CGFloat = 0
         if let window {
@@ -445,14 +452,25 @@ public final class FlashcardStackView: UIView, UIGestureRecognizerDelegate {
             let sheetTop = window.bounds.height / 2
             lift = max(0, restingBottom - (sheetTop + raisedCardSheetOverlap))
         }
+        let target = self.transform(for: card, slot: 0).translatedBy(x: 0, y: -lift)
+        // UIKit wants the spring's start velocity as a fraction of the remaining distance per
+        // second. While dragging, the card moves at 0.6x the finger, so its speed is scaled too.
+        let remaining = target.ty - card.transform.ty
+        let cardVelocity = fingerVelocityY * 0.6
+        var springVelocity: CGFloat = 0.3
+        if abs(remaining) > 1, cardVelocity < 0 {
+            // Positive when the card is already heading toward the target; clamped so a hard
+            // flick overshoots a little rather than flinging the card off screen.
+            springVelocity = min(max(cardVelocity / remaining, 0.3), 7)
+        }
         UIView.animate(
-            withDuration: 0.35,
+            withDuration: 0.45,
             delay: 0,
             usingSpringWithDamping: 0.8,
-            initialSpringVelocity: 0.3,
-            options: [.curveEaseOut],
+            initialSpringVelocity: springVelocity,
+            options: [.allowUserInteraction],
             animations: {
-                card.transform = self.transform(for: card, slot: 0).translatedBy(x: 0, y: -lift)
+                card.transform = target
                 self.dragTintOverlay.alpha = 0
             }
         )

@@ -74,7 +74,7 @@ final class ListenFirstPracticeStepViewController: ListenFirstStepViewController
         guard let chat else { return }
         timeline.after(0.3) { [weak self] in
             chat.play([
-                .tutorText("Here's the whole conversation. Left for the English, right to take a line apart."),
+                .tutorText("Here's the whole conversation. **Left** for the English, **right** to take a line apart."),
             ]) { [weak self] in
                 guard let self else { return }
                 let rows = zip(ListenFirstContent.conversation, self.lines).map { conversationLine, swipeLine in
@@ -116,7 +116,7 @@ final class ListenFirstPracticeStepViewController: ListenFirstStepViewController
         advanceProgressBeat(to: 1)
         timeline.after(0.4) { [weak self] in
             self?.chat?.play([
-                .tutorText("That's it. Now hear it again and see how much more you catch."),
+                .tutorText("That's it. Now **hear it again** and see how much more you catch."),
             ]) { [weak self] in
                 self?.showPlayButton()
             }
@@ -185,7 +185,7 @@ final class ListenFirstPracticeStepViewController: ListenFirstStepViewController
         guard isFirstListen else { return }
         advanceProgressBeat(to: 2)
         chat?.play([
-            .tutorText("That's how every lesson works: listen, take it apart, listen again."),
+            .tutorText("That's how every lesson works: **listen, take it apart, listen again.**"),
         ]) { [weak self] in
             self?.revealCTA("Next")
         }

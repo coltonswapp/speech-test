@@ -14,15 +14,15 @@ extension DefinitionCalloutContent {
     /// A kana-only hit that is only a guess in this sentence (particles, shared readings) lists
     /// the likeliest words for that reading ("此処 — here", "個々 — individual") under a
     /// "depends on context" note; the full sheet resolves those with the contextual gloss.
-    static func jmdict(surface: String, sentence: String?) -> DefinitionCalloutContent {
+    static func jmdict(surface: String, sentence: String?, tokenReading: String? = nil) -> DefinitionCalloutContent {
         let store = JMDictStore.shared
         let headword = surface.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lookup = store.lookup(forSurface: headword)
+        let lookup = store.lookup(forSurface: headword, inSentence: sentence, tokenReading: tokenReading)
 
         guard let primary = lookup.primaryEntry else {
             return DefinitionCalloutContent(
                 headword: headword,
-                reading: displayReading(surface: headword, entry: nil),
+                reading: tokenReading ?? displayReading(surface: headword, entry: nil, sentence: sentence),
                 emptyMessage: "Not in the dictionary yet. Tap for its meaning here."
             )
         }
@@ -47,7 +47,7 @@ extension DefinitionCalloutContent {
 
         return DefinitionCalloutContent(
             headword: headword,
-            reading: displayReading(surface: headword, entry: primary),
+            reading: tokenReading ?? displayReading(surface: headword, entry: primary, sentence: sentence),
             dictionaryForm: lookup.dictionaryForm,
             partOfSpeech: partOfSpeechLabel(primary.tags),
             senses: senses,
@@ -103,8 +103,8 @@ extension DefinitionCalloutContent {
 
     // MARK: - Helpers
 
-    private static func displayReading(surface: String, entry: JMDictEntry?) -> String? {
-        let reading = JMDictStore.shared.kanaReadingForDisplay(surface: surface, matching: entry)
+    private static func displayReading(surface: String, entry: JMDictEntry?, sentence: String?) -> String? {
+        let reading = JMDictStore.shared.kanaReadingForDisplay(surface: surface, matching: entry, inSentence: sentence)
         return reading.isEmpty || reading == surface ? nil : reading
     }
 

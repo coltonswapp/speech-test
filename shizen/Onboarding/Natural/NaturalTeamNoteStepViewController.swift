@@ -213,7 +213,7 @@ final class NaturalTeamNoteHanaStepViewController: NaturalStepViewController {
             chat.appendCustom(Self.teamRow(line))
             HapticsHelper.superLightHaptic()
             if UIAccessibility.isVoiceOverRunning {
-                UIAccessibility.post(notification: .announcement, argument: line)
+                UIAccessibility.post(notification: .announcement, argument: BubbleHighlightMarkup.plain(line))
             }
             self.playTeamLines(lines.dropFirst())
         }

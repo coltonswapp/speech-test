@@ -31,6 +31,7 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
     private let finePrint = UILabel()
     /// The compact headline's rolling accent word.
     private var accentRotator: PaywallRotatingTokenView?
+    var subtitleOverride: String?
     private let headlineStyle: Headline
     private let showsClose: Bool
 
@@ -94,7 +95,7 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         let headline = makeHeadline(offering)
 
         let subhead = UILabel()
-        subhead.text = offering.string("subtitle", default: "Real conversations, real voices: Japanese the way it's actually spoken.")
+        subhead.text = subtitleOverride ?? offering.string("subtitle", default: "Real conversations, real voices: Japanese the way it's actually spoken.")
         subhead.font = .systemFont(ofSize: headlineStyle == .hero ? 20 : 17, weight: .semibold)
         subhead.textColor = .label
         subhead.numberOfLines = 0

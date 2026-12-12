@@ -421,7 +421,12 @@ class PaywallBaseViewController: UIViewController {
             config.attributedTitle = AttributedString(title, attributes: attributes)
             config.baseForegroundColor = color
             let button = UIButton(configuration: config)
-            if title.hasPrefix("Restore") {
+            switch title {
+            case "Terms":
+                button.addAction(UIAction { _ in UIApplication.shared.open(LegalLinks.terms) }, for: .touchUpInside)
+            case "Privacy":
+                button.addAction(UIAction { _ in UIApplication.shared.open(LegalLinks.privacy) }, for: .touchUpInside)
+            default:
                 button.addTarget(self, action: #selector(restoreTapped), for: .touchUpInside)
             }
             stack.addArrangedSubview(button)

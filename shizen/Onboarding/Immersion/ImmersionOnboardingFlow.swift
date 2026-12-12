@@ -46,13 +46,21 @@ final class ImmersionOnboardingHostController: UINavigationController, Authentic
     private let coordinator = OnboardingCoordinator(flow: .immersion)
 
     /// `preview`: the playground; writes nothing and isn't the gate.
-    init(preview: Bool = true) {
+    convenience init(preview: Bool = true) {
+        self.init(preview: preview) { ImmersionOnboardingFlow.makeSteps(session: $0) }
+    }
+
+    convenience init(previewSteps: @MainActor (ImmersionSession) -> [OnboardingViewController]) {
+        self.init(preview: true, makeSteps: previewSteps)
+    }
+
+    private init(preview: Bool, makeSteps: @MainActor (ImmersionSession) -> [OnboardingViewController]) {
         super.init(nibName: nil, bundle: nil)
         if preview {
             coordinator.enablePreviewMode()
         }
         coordinator.authenticationDelegate = self
-        coordinator.injectedSteps = ImmersionOnboardingFlow.makeSteps(session: session)
+        coordinator.injectedSteps = makeSteps(session)
         setViewControllers([coordinator.start()], animated: false)
         setNavigationBarHidden(true, animated: false)
         modalPresentationStyle = .fullScreen
@@ -147,6 +155,9 @@ final class ImmersionSession: NaturalOnboardingSession {
 
     private let stage = OnboardingHanaStage()
     override var hanaStage: OnboardingHanaStage? { stage }
+
+    /// Set only by the motivation-led playground variant.
+    var listeningGoal: ImmersionGoal?
 
     /// The clips screen's clips and first player, loaded while the lessons screen is up.
     let clipPreloader = ImmersionClipPreloader()

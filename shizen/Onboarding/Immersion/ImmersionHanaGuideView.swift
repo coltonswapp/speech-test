@@ -126,7 +126,7 @@ final class ImmersionHanaGuideView: UIView {
         }
         HapticsHelper.superLightHaptic()
         if UIAccessibility.isVoiceOverRunning {
-            UIAccessibility.post(notification: .announcement, argument: text)
+            UIAccessibility.post(notification: .announcement, argument: BubbleHighlightMarkup.plain(text))
         }
     }
 

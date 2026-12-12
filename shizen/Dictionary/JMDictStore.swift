@@ -141,7 +141,7 @@ final class JMDictStore {
         lookup(forSurface: surface).entries
     }
 
-    func lookup(forSurface surface: String, inSentence sentence: String? = nil) -> JMDictLookupResult {
+    func lookup(forSurface surface: String, inSentence sentence: String? = nil, tokenReading: String? = nil) -> JMDictLookupResult {
         let trimmed = surface.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return JMDictLookupResult(surface: trimmed, entries: [])
@@ -156,12 +156,35 @@ final class JMDictStore {
         let preferIkuOverOkonau = Self.surfacePrefersIkuOverOkonau(trimmed, in: sentence)
         // Furigana expansion reads JMdict — do it before this queue's read so lemma
         // alignment cannot re-enter GRDB (Database methods are not reentrant).
-        let surfaceKana = JapaneseTokenizer.hiraganaReading(for: trimmed)
+        let surfaceKana = tokenReading ?? JapaneseTokenizer.hiraganaReading(for: trimmed)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         var result: [JMDictEntry] = []
         var matchKind: JMDictLookupResult.MatchKind = .none
         do {
             try dbQueue.read { db in
+                if let tokenReading {
+                    // A written headword can also be a different verb's potential.
+                    // Require agreement in both spelling and pronunciation.
+                    let exact = try Self.expressionMatch(in: db, expression: trimmed)
+                        .filter { $0.displayReading == tokenReading }
+                    if !exact.isEmpty {
+                        result = exact
+                        matchKind = .exact
+                        return
+                    }
+                    for lemma in ConjugationForm.voiceLemmaCandidates(trimmed) where lemma != trimmed {
+                        let matches = try Self.expressionMatch(in: db, expression: lemma).filter { entry in
+                            ConjugationForm.reading(
+                                surface: trimmed, lemma: lemma, lemmaReading: entry.displayReading, tags: entry.tags
+                            ) == tokenReading
+                        }
+                        if !matches.isEmpty {
+                            result = matches
+                            matchKind = .lemmaGuess
+                            return
+                        }
+                    }
+                }
                 if treatAsRenyoStem || Self.looksInflectedForLemmaGuess(trimmed),
                    let rows = try bestLemmaGuessExactMatch(
                     in: db,
@@ -750,7 +773,12 @@ final class JMDictStore {
             }
         }
 
-        guard let top = bestScoreByReading.max(by: { $0.value < $1.value }) else { return mecabReading }
+        // All callers fetch in score DESC, id ASC order. Keep that order for
+        // ties instead of picking from a randomly ordered dictionary.
+        let ranked = rows.map { $0.displayReading.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let winner = ranked.first(where: { !$0.isEmpty }), let score = bestScoreByReading[winner]
+        else { return mecabReading }
+        let top = (key: winner, value: score)
 
         // Homographs (何色 なにいろ vs なんしょく): never keep a MeCab hybrid that is
         // not a dictionary reading, and do not keep a valid-but-wrong MeCab reading
@@ -761,25 +789,19 @@ final class JMDictStore {
             // (段取り). After a particle or kana (盾と弓も取ります) MeCab's unvoiced reading is right.
             if bestScoreByReading[mecabReading] != nil,
                !hasKanjiBefore(expression, in: sentence, at: range),
-               let voiced = bestScoreByReading.keys.first(where: { Self.isRendakuVariant($0, of: mecabReading) }),
-               top.key == voiced {
+               Self.isRendakuVariant(top.key, of: mecabReading) {
                 return mecabReading
             }
-            let remainder = sentenceRemainder(after: expression, in: sentence, at: range)
-            if let quantityReading = quantitySenseReading(
-                glossariesByReading: glossariesByReading,
-                remainder: remainder,
-                scores: bestScoreByReading
-            ) {
-                return quantityReading
-            }
-            // 何色: both readings score 0. Prefer the non-"how many" sense
-            // (なにいろ) unless the sentence is a quantity question.
-            if let qualityReading = qualitySenseReading(
-                glossariesByReading: glossariesByReading,
-                scores: bestScoreByReading
-            ) {
-                return qualityReading
+            // Only interrogatives such as 何色 need a quantity vs quality
+            // decision. Applying the quality rule to every homograph used to
+            // reroll tied readings (取り → とり or どり) on every launch.
+            let quantity = glossariesByReading.filter { glossesContainHowMany($0.value) }
+            if !quantity.isEmpty {
+                let remainder = sentenceRemainder(after: expression, in: sentence, at: range)
+                let wantsQuantity = sentenceHintsQuantityReading(remainder)
+                if let match = ranked.first(where: { !$0.isEmpty && (quantity[$0] != nil) == wantsQuantity }) {
+                    return match
+                }
             }
             return top.key
         }
@@ -801,7 +823,7 @@ final class JMDictStore {
         guard voiced != plain, voiced.count == plain.count else { return false }
         let stripped = String(voiced.decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.value != 0x3099 })
         let plainStripped = String(plain.decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.value != 0x3099 })
-        return stripped == plainStripped && voiced.dropFirst() == plain.dropFirst()
+        return stripped != voiced && plainStripped == plain && stripped == plain && voiced.dropFirst() == plain.dropFirst()
     }
 
     /// Whether the character right before `expression` in the sentence is a kanji.
@@ -852,28 +874,6 @@ final class JMDictStore {
 
     private static func glossesContainHowMany(_ glosses: [String]) -> Bool {
         glosses.contains { $0.localizedCaseInsensitiveContains("how many") }
-    }
-
-    private static func quantitySenseReading(
-        glossariesByReading: [String: [String]],
-        remainder: String,
-        scores: [String: Int]
-    ) -> String? {
-        guard sentenceHintsQuantityReading(remainder) else { return nil }
-        let quantityReadings = glossariesByReading.compactMap { reading, glosses -> String? in
-            glossesContainHowMany(glosses) ? reading : nil
-        }
-        return quantityReadings.max(by: { (scores[$0] ?? Int.min) < (scores[$1] ?? Int.min) })
-    }
-
-    private static func qualitySenseReading(
-        glossariesByReading: [String: [String]],
-        scores: [String: Int]
-    ) -> String? {
-        let quality = glossariesByReading.compactMap { reading, glosses -> String? in
-            glossesContainHowMany(glosses) ? nil : reading
-        }
-        return quality.max(by: { (scores[$0] ?? Int.min) < (scores[$1] ?? Int.min) })
     }
 
     private static func jmdictSQLiteURL() -> URL? {

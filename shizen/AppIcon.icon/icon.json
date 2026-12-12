@@ -1,0 +1,143 @@
+{
+  "features" : [
+    "refractivity"
+  ],
+  "fill" : {
+    "solid" : "extended-gray:1.00000,1.00000"
+  },
+  "groups" : [
+    {
+      "blend-mode" : "normal",
+      "layers" : [
+        {
+          "glass-specializations" : [
+            {
+              "value" : false
+            },
+            {
+              "appearance" : "dark",
+              "value" : true
+            }
+          ],
+          "hidden" : false,
+          "image-name" : "7-dot.svg",
+          "name" : "7-dot",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              -81.65999999999997,
+              50
+            ]
+          }
+        },
+        {
+          "blend-mode-specializations" : [
+            {
+              "value" : "lighten"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "darken"
+            }
+          ],
+          "glass" : true,
+          "hidden" : false,
+          "image-name" : "6-dot-halo.svg",
+          "name" : "6-dot-halo",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              -81.65999999999997,
+              50
+            ]
+          }
+        },
+        {
+          "image-name" : "5-character 2.png",
+          "name" : "5-character",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              -39
+            ]
+          }
+        },
+        {
+          "image-name" : "4-audio-bars.svg",
+          "name" : "4-audio-bars",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              -21.835000000000036
+            ]
+          }
+        },
+        {
+          "glass" : true,
+          "image-name" : "3-audio-pill.svg",
+          "name" : "3-audio-pill",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              -21.835000000000036
+            ]
+          }
+        },
+        {
+          "glass" : false,
+          "image-name" : "2-highlight 2.svg",
+          "name" : "2-highlight 2",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              10,
+              -22.485000000000014
+            ]
+          }
+        },
+        {
+          "blend-mode-specializations" : [
+            {
+              "value" : "lighten"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "darken"
+            }
+          ],
+          "image-name" : "1-bubble 2.svg",
+          "name" : "1-bubble 2",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              8.680000000000064,
+              -2.5500000000000114
+            ]
+          }
+        }
+      ],
+      "refractivity" : {
+        "depth" : 0.504296875,
+        "enabled" : true,
+        "strength" : 0.0207421875
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}

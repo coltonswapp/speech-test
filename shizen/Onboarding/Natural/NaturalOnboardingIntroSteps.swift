@@ -85,7 +85,7 @@ class NaturalIntroStepViewController: NaturalStepViewController {
             self?.chat?.play([.tutorText("Hi, I'm Hana.")]) { [weak self] in
                 self?.showSkipHintIfFirstRun()
                 self?.chat?.play([
-                    .tutorText("I'll help you understand Japanese the way people actually speak it."),
+                    .tutorText("I'll help you understand Japanese the way people **actually speak** it."),
                     .tutorText("What should I call you?"),
                 ]) { [weak self] in
                     self?.composer.open()
@@ -169,6 +169,10 @@ class NaturalIntroStepViewController: NaturalStepViewController {
     private func playIdea() {
         guard let chat else { return }
         advanceProgressBeat(to: 3)
+        playAfterLevel(in: chat)
+    }
+
+    func playAfterLevel(in chat: TutorChatView) {
         let lines = ideaLines.map { TutorChatView.Message.tutorText($0) }
         let cta = ideaCTA
         timeline.after(0.2) { [weak self] in

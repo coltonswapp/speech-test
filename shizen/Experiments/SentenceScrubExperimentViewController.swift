@@ -25,7 +25,11 @@ struct DialogueLineAudioReference {
     var tokenSync: DialogueTokenSync? = nil
 }
 
-final class SentenceScrubExperimentViewController: UIViewController {
+final class SentenceScrubExperimentViewController: UIViewController, VocabularySourceProviding {
+
+    /// Where this line came from, set by the screen that opened the breakdown (a clip line).
+    /// Words saved from here keep it as their link back.
+    var vocabularySource: VocabularySource?
 
     /// Short labels for the menu; sentences exercise different particles, questions, and kanji density.
     private static let exampleSentences: [(title: String, text: String)] = [
@@ -331,7 +335,7 @@ final class SentenceScrubExperimentViewController: UIViewController {
 
     /// Track, unit, and scene from the lesson that pushed this scrub.
     private func vocabularySourceTitle() -> String? {
-        lessonQAHost?.vocabularySourceTitle()
+        lessonQAHost?.vocabularySourceTitle() ?? vocabularySource?.title
     }
 
     private func refreshOptionsMenu() {

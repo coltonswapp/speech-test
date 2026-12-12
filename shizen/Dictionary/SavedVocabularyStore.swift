@@ -34,6 +34,9 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
     var contextGloss: String?
     /// Lesson and scene titles, joined, when the word was saved from a lesson.
     var sourceTitle: String?
+    /// Link back to where the word was saved from (`shizen://clip/<id>?line=3&t=12.4`).
+    /// Nil on older rows and on saves with no linkable source.
+    var sourceLink: String?
     /// Missing on rows saved before phrase cards; those read as `.word`.
     var kind: SavedVocabularyKind
     /// Scrub tokens for a phrase, so furigana and readings stay per word.
@@ -66,7 +69,8 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
             line: sentence,
             surface: surface,
             source: sourceTitle,
-            lineEnglish: lineEnglish
+            lineEnglish: lineEnglish,
+            link: sourceLink
         )
     }
 
@@ -94,6 +98,7 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
         lineEnglish: String? = nil,
         contextGloss: String? = nil,
         sourceTitle: String? = nil,
+        sourceLink: String? = nil,
         kind: SavedVocabularyKind = .word,
         tokens: [String]? = nil,
         createdAt: Date,
@@ -108,6 +113,7 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
         self.lineEnglish = Self.nonEmpty(lineEnglish)
         self.contextGloss = Self.nonEmpty(contextGloss)
         self.sourceTitle = Self.nonEmpty(sourceTitle)
+        self.sourceLink = Self.nonEmpty(sourceLink)
         self.kind = kind
         let cleanedTokens = tokens?
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -153,7 +159,7 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, surface, dictionaryForm, reading, gloss, senses, primarySenseIndex, sentence, lineEnglish, contextGloss, sourceTitle, kind, tokens, createdAt, updatedAt, deletedAt
+        case id, surface, dictionaryForm, reading, gloss, senses, primarySenseIndex, sentence, lineEnglish, contextGloss, sourceTitle, sourceLink, kind, tokens, createdAt, updatedAt, deletedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -171,6 +177,7 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
             lineEnglish: try container.decodeIfPresent(String.self, forKey: .lineEnglish),
             contextGloss: try container.decodeIfPresent(String.self, forKey: .contextGloss),
             sourceTitle: try container.decodeIfPresent(String.self, forKey: .sourceTitle),
+            sourceLink: try container.decodeIfPresent(String.self, forKey: .sourceLink),
             kind: (try? container.decodeIfPresent(SavedVocabularyKind.self, forKey: .kind)) ?? .word,
             tokens: try container.decodeIfPresent([String].self, forKey: .tokens),
             createdAt: createdAt,
@@ -192,6 +199,7 @@ struct SavedVocabularyItem: Codable, Equatable, Identifiable {
         try container.encodeIfPresent(lineEnglish, forKey: .lineEnglish)
         try container.encodeIfPresent(contextGloss, forKey: .contextGloss)
         try container.encodeIfPresent(sourceTitle, forKey: .sourceTitle)
+        try container.encodeIfPresent(sourceLink, forKey: .sourceLink)
         try container.encode(kind, forKey: .kind)
         try container.encodeIfPresent(tokens, forKey: .tokens)
         try container.encode(createdAt, forKey: .createdAt)
@@ -206,10 +214,12 @@ struct StoredWordContext: Equatable {
     var line: String?
     var source: String?
     var lineEnglish: String?
+    /// Link back to the clip or lesson the line came from, when one was stored.
+    var link: String? = nil
 
     /// Something to show behind the Context button: the line, its English, or where it came from.
     var hasLineContext: Bool {
-        line != nil || lineEnglish != nil || source != nil
+        line != nil || lineEnglish != nil || source != nil || link != nil
     }
 
     /// Drops an empty gloss, and a line that is blank or just the word itself.
@@ -218,7 +228,8 @@ struct StoredWordContext: Equatable {
         line: String?,
         surface: String,
         source: String?,
-        lineEnglish: String? = nil
+        lineEnglish: String? = nil,
+        link: String? = nil
     ) -> StoredWordContext? {
         let gloss = nonempty(gloss)
         let surface = surface.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -226,7 +237,13 @@ struct StoredWordContext: Equatable {
         let line = rawLine == surface ? nil : rawLine
         let lineEnglish = nonempty(lineEnglish)
         guard gloss != nil || line != nil else { return nil }
-        return StoredWordContext(gloss: gloss, line: line, source: nonempty(source), lineEnglish: lineEnglish)
+        return StoredWordContext(
+            gloss: gloss,
+            line: line,
+            source: nonempty(source),
+            lineEnglish: lineEnglish,
+            link: nonempty(link)
+        )
     }
 
     private static func nonempty(_ value: String?) -> String? {
@@ -281,6 +298,7 @@ final class SavedVocabularyStore: SavedVocabularyStoring {
     private static let sourceKeyLimit = 80
     private static let sentenceLimit = 1200
     private static let sourceTitleLimit = 200
+    private static let sourceLinkLimit = 300
     private static let nameLimit = 80
     private static let tokenLimit = 24
 
@@ -393,6 +411,10 @@ final class SavedVocabularyStore: SavedVocabularyStoring {
             }
             if let value = incoming.sourceTitle, existing.sourceTitle != value {
                 existing.sourceTitle = value
+                changed = true
+            }
+            if let value = incoming.sourceLink, existing.sourceLink != value {
+                existing.sourceLink = value
                 changed = true
             }
             if let value = incoming.sentence, existing.sentence != value {
@@ -547,6 +569,7 @@ final class SavedVocabularyStore: SavedVocabularyStoring {
             "lineEnglish": item.lineEnglish ?? NSNull(),
             "contextGloss": item.contextGloss ?? NSNull(),
             "sourceTitle": item.sourceTitle ?? NSNull(),
+            "sourceLink": item.sourceLink ?? NSNull(),
             "kind": item.kind.rawValue,
             "tokens": item.tokens ?? NSNull(),
             "createdAt": Timestamp(date: item.createdAt),
@@ -843,6 +866,7 @@ final class SavedVocabularyStore: SavedVocabularyStoring {
             lineEnglish: LearnerSnapshotValue.string(map["lineEnglish"]),
             contextGloss: LearnerSnapshotValue.string(map["contextGloss"]),
             sourceTitle: LearnerSnapshotValue.string(map["sourceTitle"]),
+            sourceLink: LearnerSnapshotValue.string(map["sourceLink"]),
             kind: LearnerSnapshotValue.string(map["kind"]).flatMap(SavedVocabularyKind.init(rawValue:)) ?? .word,
             tokens: LearnerSnapshotValue.stringList(map["tokens"]),
             createdAt: createdAt,
@@ -874,6 +898,7 @@ final class SavedVocabularyStore: SavedVocabularyStoring {
             && remote.contextGloss == local.contextGloss
             && remote.lineEnglish == local.lineEnglish
             && remote.sourceTitle == local.sourceTitle
+            && remote.sourceLink == local.sourceLink
             && remote.senses == local.senses
             && remote.primarySenseIndex == local.primarySenseIndex
             && remote.updatedAt >= local.updatedAt.addingTimeInterval(-1)
@@ -936,6 +961,7 @@ final class SavedVocabularyStore: SavedVocabularyStoring {
         stored.lineEnglish = optionalClipped(item.lineEnglish, limit: sentenceLimit)
         stored.contextGloss = optionalClipped(item.contextGloss, limit: glossLimit)
         stored.sourceTitle = optionalClipped(item.sourceTitle, limit: sourceTitleLimit)
+        stored.sourceLink = optionalClipped(item.sourceLink, limit: sourceLinkLimit)
         stored.kind = item.kind
         stored.tokens = item.kind == .phrase ? clippedTokens(item.tokens) : nil
         let senses = clippedSenses(item.senses)

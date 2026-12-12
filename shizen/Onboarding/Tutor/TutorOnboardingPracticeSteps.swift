@@ -29,6 +29,9 @@ class TutorPlanStepViewController: TutorStepViewController {
         )
     }
 
+    /// A second line under a time option, e.g. what those minutes hold. None by default.
+    func planOptionDetail(minutes: Int) -> String? { nil }
+
     var planGeneratingTitle: String {
         "Writing your plan…"
     }
@@ -93,6 +96,7 @@ class TutorPlanStepViewController: TutorStepViewController {
         optionCards = options.enumerated().map { index, option in
             let card = OnboardingSummaryCard()
             card.text = option.text
+            card.detail = planOptionDetail(minutes: option.minutes)
             card.tag = index
             card.alpha = 0
             card.addTarget(self, action: #selector(optionTapped(_:)), for: .touchUpInside)

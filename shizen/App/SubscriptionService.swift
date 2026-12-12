@@ -14,6 +14,16 @@
 import Foundation
 import FirebaseAuth
 import RevenueCat
+import UIKit
+
+/// Links every paywall and the membership screen show.
+enum LegalLinks {
+    /// Apple's standard EULA. Swap in our own terms page if we publish one.
+    static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+    // TODO: confirm this page is live before App Review.
+    static let privacy = URL(string: "https://shizenapp.com/privacy")!
+    static let appStoreSubscriptions = URL(string: "https://apps.apple.com/account/subscriptions")!
+}
 
 enum SubscriptionService {
     static let entitlementID = "shizen_pro"
@@ -77,6 +87,51 @@ enum SubscriptionService {
         } catch {
             log("customer info refresh failed: \(error.localizedDescription)")
         }
+    }
+
+    /// The active Pro plan, for the membership screen. Nil without RevenueCat or an active entitlement.
+    struct PlanSummary {
+        enum Period { case monthly, yearly }
+
+        let period: Period?
+        let isTrial: Bool
+        /// Nil for a plan that never expires.
+        let expirationDate: Date?
+        let willRenew: Bool
+    }
+
+    static func planSummary() async -> PlanSummary? {
+        guard isConfigured else { return nil }
+        await identityTask?.value
+        guard let info = try? await Purchases.shared.customerInfo(),
+              let entitlement = info.entitlements[entitlementID],
+              entitlement.isActive
+        else { return nil }
+        let product = entitlement.productIdentifier.lowercased()
+        let period: PlanSummary.Period? = if product.contains("year") || product.contains("annual") {
+            .yearly
+        } else if product.contains("month") {
+            .monthly
+        } else {
+            nil
+        }
+        return PlanSummary(
+            period: period,
+            isTrial: entitlement.periodType == .trial,
+            expirationDate: entitlement.expirationDate,
+            willRenew: entitlement.willRenew
+        )
+    }
+
+    /// Apple's manage-subscriptions sheet. Without RevenueCat, the App Store's subscriptions page.
+    static func showManageSubscriptions() async throws {
+        guard isConfigured else {
+            _ = await UIApplication.shared.open(LegalLinks.appStoreSubscriptions)
+            return
+        }
+        try await Purchases.shared.showManageSubscriptions()
+        // Picks up a cancel or plan change made in the sheet.
+        await refresh()
     }
 
     static func willPurchase(_ package: PaywallPackage) {

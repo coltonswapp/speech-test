@@ -58,6 +58,7 @@ final class ListenFirstPaywallStepViewController: OnboardingViewController {
     /// Access moves on to the next step instead of finishing setup (the immersion flow's
     /// getting-ready screen comes after it).
     var continuesToNextStep = false
+    var personalizedSubtitle: (() -> String?)?
 
     /// Built on first use, once the coordinator is set: previews never charge, so they keep the mock.
     private lazy var paywall = PaywallBoldHeroGlassViewController(
@@ -68,6 +69,7 @@ final class ListenFirstPaywallStepViewController: OnboardingViewController {
     )
 
     override func setupContent() {
+        paywall.subtitleOverride = personalizedSubtitle?()
         paywall.onAccessGranted = { [weak self] package in
             guard let coordinator = self?.coordinator else { return }
             if !coordinator.isPreviewMode {

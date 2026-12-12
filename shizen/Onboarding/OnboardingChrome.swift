@@ -48,11 +48,18 @@ enum OnboardingChrome {
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.textAlignment = .natural
+        let markup = BubbleHighlightMarkup.parse(text)
         JapaneseFuriganaBuilder.applyDialogueBubbleDisplay(
             to: label,
-            text: text,
+            text: markup.text,
             font: font,
-            textColor: .label
+            attributed: JapaneseFuriganaBuilder.dialogueBubbleAttributedString(
+                for: markup.text,
+                font: font,
+                textColor: .label,
+                highlights: markup.highlights,
+                highlightColor: BubbleHighlightMarkup.markerColor
+            )
         )
 
         let bubble = DialogueJapaneseBubbleView(label: label)
@@ -67,5 +74,39 @@ enum OnboardingChrome {
             bubble.setUnderglowConfiguration(.default)
         }
         return bubble
+    }
+}
+
+/// `**word**` in bubble copy draws a blue highlighter stroke behind that word. An unpaired
+/// `**` leaves the line as written.
+enum BubbleHighlightMarkup {
+    static let marker = "**"
+
+    /// See-through so the glyphs read through it; stronger in dark mode, where a faint wash
+    /// disappears into the glass.
+    static let markerColor = UIColor { traits in
+        UIColor.systemBlue.resolvedColor(with: traits)
+            .withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.45 : 0.25)
+    }
+
+    /// `text` without markers, plus the UTF-16 ranges that were wrapped in them.
+    static func parse(_ text: String) -> (text: String, highlights: [NSRange]) {
+        let parts = text.components(separatedBy: marker)
+        guard parts.count > 1, parts.count % 2 == 1 else { return (text, []) }
+        var plain = ""
+        var highlights: [NSRange] = []
+        for (index, part) in parts.enumerated() {
+            let start = (plain as NSString).length
+            plain += part
+            if index % 2 == 1, !part.isEmpty {
+                highlights.append(NSRange(location: start, length: (part as NSString).length))
+            }
+        }
+        return (plain, highlights)
+    }
+
+    /// `text` as read aloud: markers removed.
+    static func plain(_ text: String) -> String {
+        parse(text).text
     }
 }

@@ -56,6 +56,11 @@ final class GameCategoryTabBar: UIView {
     /// Content-space x of the pill's center when the drag began.
     private var lensStartContentX: CGFloat = 0
     private var lensHapticIndex = 0
+    /// Screen-space x (in the strip's bounds) of the pill's center when the drag began.
+    private var lensStartScreenX: CGFloat = 0
+    private var lensTranslationX: CGFloat = 0
+    private var lensDisplayLink: CADisplayLink?
+    private var lensLastTick: CFTimeInterval = 0
     private let lensHaptic = UISelectionFeedbackGenerator()
 
     private static let pillHeight: CGFloat = 36
@@ -65,6 +70,10 @@ final class GameCategoryTabBar: UIView {
     private static let lensLiftScale: CGFloat = 1.1
     /// Fraction of drag past the first or last tab the pill follows.
     private static let lensRubberBand: CGFloat = 0.25
+    /// Distance from either bar edge where a held pill starts nudging the strip along.
+    private static let lensEdgeZone: CGFloat = 72
+    /// Strip scroll speed (pt/s) when the pill is pushed fully into an edge zone.
+    private static let lensEdgeMaxSpeed: CGFloat = 520
     /// Horizontal travel that advances one hold option while the finger is down.
     private static let holdStepWidth: CGFloat = 56
 
@@ -538,6 +547,9 @@ final class GameCategoryTabBar: UIView {
         isProgrammaticScroll = false
         suspendSelectionSyncFromScroll = false
         lensStartContentX = centerXInContent(forPageProgress: pageProgressTracking)
+        lensStartScreenX = lensStartContentX - collectionView.contentOffset.x
+        lensTranslationX = 0
+        startLensDisplayLink()
         lensHapticIndex = selectedIndex
         lensHaptic.prepare()
         setShowsInactiveTabs(true, animated: true)
@@ -553,11 +565,54 @@ final class GameCategoryTabBar: UIView {
     }
 
     private func updateLensDrag(translationX: CGFloat) {
+        lensTranslationX = translationX
+        applyLensPosition()
+    }
+
+    private func startLensDisplayLink() {
+        lensDisplayLink?.invalidate()
+        lensLastTick = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(lensDisplayLinkTick(_:)))
+        link.add(to: .main, forMode: .common)
+        lensDisplayLink = link
+    }
+
+    private func stopLensDisplayLink() {
+        lensDisplayLink?.invalidate()
+        lensDisplayLink = nil
+    }
+
+    /// While the pill sits near an edge the strip keeps scrolling that way, faster the
+    /// deeper into the edge zone it is, so far-away tabs come into reach without letting go.
+    @objc private func lensDisplayLinkTick(_ link: CADisplayLink) {
+        guard isLensActive else { return stopLensDisplayLink() }
+        let dt = min(link.timestamp - lensLastTick, 1.0 / 20.0)
+        lensLastTick = link.timestamp
+        guard dt > 0, let range = contentOffsetRangeX() else { return }
+        let cv = collectionView
+        let rawScreenX = lensStartScreenX + lensTranslationX
+        let zone = Self.lensEdgeZone
+        let leftDepth = max(0, min(1, (zone - rawScreenX) / zone))
+        let rightDepth = max(0, min(1, (rawScreenX - (cv.bounds.width - zone)) / zone))
+        let depth = rightDepth - leftDepth
+        guard depth != 0 else { return }
+        let eased = depth * abs(depth)
+        let newOffset = min(max(cv.contentOffset.x + eased * Self.lensEdgeMaxSpeed * CGFloat(dt), range.min), range.max)
+        guard abs(newOffset - cv.contentOffset.x) > 0.01 else { return }
+        cv.contentOffset.x = newOffset
+        applyLensPosition()
+    }
+
+    /// Places the pill under the finger (in screen space) and reads the tab progress from
+    /// where that lands in the scrolled content.
+    private func applyLensPosition() {
         guard isLensActive, !titles.isEmpty else { return }
         let cv = collectionView
         let first = centerXInContent(forPageProgress: 0)
         let last = centerXInContent(forPageProgress: CGFloat(titles.count - 1))
-        var lensX = lensStartContentX + translationX
+        let margin = pillWidth(forProgress: pageProgressTracking) / 2 + 4
+        let screenX = min(max(lensStartScreenX + lensTranslationX, margin), max(margin, cv.bounds.width - margin))
+        var lensX = screenX + cv.contentOffset.x
         if lensX < first {
             lensX = first - (first - lensX) * Self.lensRubberBand
         } else if lensX > last {
@@ -565,23 +620,6 @@ final class GameCategoryTabBar: UIView {
         }
         let clampedX = min(max(lensX, first), last)
         let progress = pageProgress(forContentOffsetX: clampedX - cv.bounds.width / 2)
-
-        // The strip stays put unless the pill would leave the bar: then it slides just
-        // enough to keep the pill (and the tab under it) on screen.
-        let margin = pillWidth(forProgress: progress) / 2 + 4
-        var offsetX = cv.contentOffset.x
-        let screenX = lensX - offsetX
-        if screenX < margin {
-            offsetX -= margin - screenX
-        } else if screenX > cv.bounds.width - margin {
-            offsetX += screenX - (cv.bounds.width - margin)
-        }
-        if let range = contentOffsetRangeX() {
-            offsetX = min(max(offsetX, range.min), range.max)
-        }
-        if abs(offsetX - cv.contentOffset.x) > 0.01 {
-            cv.contentOffset.x = offsetX
-        }
 
         pageProgressTracking = progress
         let nearest = max(0, min(Int(round(progress)), titles.count - 1))
@@ -597,6 +635,7 @@ final class GameCategoryTabBar: UIView {
 
     private func endLensDrag() {
         guard isLensActive, !titles.isEmpty else { return }
+        stopLensDisplayLink()
         let index = max(0, min(Int(round(pageProgressTracking)), titles.count - 1))
         selectedIndex = index
         pageProgressTracking = CGFloat(index)

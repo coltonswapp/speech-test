@@ -21,14 +21,16 @@ import UIKit
 typealias ClipFeedPlayHandler = ([ClipSummary], Int, String) -> Void
 
 /// Plays `clips` from `start`: through `handler` if given, else as a feed pushed on
-/// `controller`'s stack. Either way the feed offers no way to explore further: the
-/// learner goes back to the root to search or explore again.
+/// `controller`'s stack. Either way the feed offers no way to explore further (except
+/// for the saved list's Clip Details links, `linksFromDetails`): the learner goes back to the root to search
+/// or explore again.
 @MainActor
 private func playClips(
     _ clips: [ClipSummary],
     startingAt start: Int,
     analyticsSource: String,
     handler: ClipFeedPlayHandler?,
+    linksFromDetails: Bool = false,
     from controller: UIViewController?
 ) {
     if let handler {
@@ -36,6 +38,7 @@ private func playClips(
     } else {
         let feed = ClipFeedViewController(clips: clips, startingAt: start)
         feed.analyticsSource = analyticsSource
+        feed.linksFromDetails = linksFromDetails
         feed.allowsExploring = false
         controller?.navigationController?.pushViewController(feed, animated: true)
     }
@@ -548,6 +551,9 @@ final class ClipQueryListViewController: UIViewController, UICollectionViewDeleg
             startingAt: start,
             analyticsSource: query.analyticsSource,
             handler: onPlay,
+            // Saved clips: no search or Explore, but Clip Details can still lead on to a
+            // channel or tag; the lists it opens don't nest further.
+            linksFromDetails: query.saved,
             from: self
         )
     }

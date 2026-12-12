@@ -54,13 +54,15 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         let tokens: [ScrubToken]
         let lookupSurfaces: [String]
         private let sentence: String
-        private var annotations: [FuriganaAnnotation]?
+        private let readings: [(range: NSRange?, reading: String?)]
+        private lazy var resolvedRuby = JapaneseTokenizer.clipFurigana(for: sentence, readings: readings)
         /// Glyph advances at `unitAdvancesPointSize`, measured once. A drag multiplies them.
         private var unitAdvances: [CGFloat] = []
         private var unitAdvancesPointSize: CGFloat = 0
 
-        init(sentence: String, japaneseTokens: [JapaneseToken]?) {
+        init(sentence: String, japaneseTokens: [JapaneseToken]?, readings: [(NSRange?, String?)]) {
             self.sentence = sentence
+            self.readings = readings
             let resolved = japaneseTokens ?? JapaneseTokenizer().tokenize(sentence)
             tokens = resolved.map(\.asScrubToken)
             lookupSurfaces = JMDictStore.shared.effectiveLookupSurfaces(for: resolved)
@@ -68,10 +70,12 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
         func furigana(for text: String) -> [FuriganaAnnotation] {
             guard text == sentence else { return JapaneseTokenizer.furiganaAnnotations(for: text, inSentence: nil) }
-            if let annotations { return annotations }
-            let computed = JapaneseTokenizer.furiganaAnnotations(for: text, inSentence: nil)
-            annotations = computed
-            return computed
+            return resolvedRuby.annotations
+        }
+
+        func reading(for surface: String, at index: Int) -> String? {
+            guard tokens.indices.contains(index), tokens[index].text == surface else { return nil }
+            return resolvedRuby.kana[tokens[index].range]
         }
 
         /// Width of each wrapped line at `scale`, packing whole tokens into `contentWidth`.
@@ -276,6 +280,8 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     /// Off when reached from Explore, a search, or a tag's list (see
     /// `ClipFeedViewController.allowsExploring`). Set before the view loads.
     var allowsExploring = true
+    /// Clip Details links to a channel's and tags' lists even with `allowsExploring` off.
+    var linksFromDetails = false
     /// Line breakdowns open as a half-height sheet instead of a push. For hosts whose
     /// navigation stack isn't the clip's own (e.g. the clip feed inside onboarding).
     var presentsBreakdownAsSheet = false
@@ -1350,7 +1356,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 self?.playVideoClipsInFeed(clips, analyticsSource: ClipAnalytics.moreFromVideo, allowsExploring: true)
             },
             // A tag's or channel's list is exploring: only offered where exploring is allowed.
-            onPlayFeed: allowsExploring
+            onPlayFeed: (allowsExploring || linksFromDetails)
                 ? { [weak self] clips, start, source in
                     self?.playVideoClipsInFeed(clips, startingAt: start, analyticsSource: source, allowsExploring: false)
                 }
@@ -1371,6 +1377,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             let player = ClipPlayerViewController(clipID: clip.clipID, preview: clip)
             player.analyticsSource = ClipAnalytics.moreFromVideo
             player.allowsExploring = self.allowsExploring
+            player.linksFromDetails = self.linksFromDetails
             if let navigationController = self.navigationController {
                 navigationController.pushViewController(player, animated: true)
             } else {
@@ -2386,7 +2393,12 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 englishLabel: englishLabel,
                 tokenRanges: mapped.ranges,
                 japaneseTokens: mapped.japaneseTokens,
-                textCache: RowTextCache(sentence: sentence.textJP, japaneseTokens: mapped.japaneseTokens),
+                textCache: RowTextCache(
+                    sentence: sentence.textJP,
+                    japaneseTokens: mapped.japaneseTokens,
+                    // Use the original ranges. Display tokens can merge plural suffixes.
+                    readings: zip(mapped.ranges, tokens).map { ($0, $1.reading) }
+                ),
                 builtScale: transcriptScale
             )
             configureText(row)
@@ -2451,6 +2463,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 lineEnglish: sentence?.textEN,
                 ranksSenses: true,
                 analyticsSource: ClipAnalytics.clip,
+                vocabularySource: self.vocabularySource(for: sentence),
                 from: sheet
             )
         }
@@ -2479,6 +2492,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             lineEnglish: sentence?.textEN,
             ranksSenses: true,
             analyticsSource: ClipAnalytics.clip,
+            vocabularySource: vocabularySource(for: sentence),
             from: self
         )
     }
@@ -2722,7 +2736,8 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     private func updateRowEmphasis() {
         for (index, row) in rows.enumerated() {
             let spoken = activeSentence.map { index <= $0 } ?? false
-            row.container.alpha = spoken ? 1 : 0.45
+            // Scrolled away from playback: show every line at full strength so it's easy to read.
+            row.container.alpha = (spoken || !isFollowingPlayback) ? 1 : 0.45
         }
     }
 
@@ -2760,6 +2775,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     private func setFollowingPlayback(_ following: Bool) {
         guard following != isFollowingPlayback else { return }
         isFollowingPlayback = following
+        UIView.animate(withDuration: 0.25) { self.updateRowEmphasis() }
         if !following { updateRecenterArrow() }
         recenterButton.isUserInteractionEnabled = !following
         recenterButton.accessibilityElementsHidden = following
@@ -3092,6 +3108,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             reportIssue: lineReportAction(for: row.sentence),
             analyticsSource: ClipAnalytics.clip
         )
+        scrub.vocabularySource = vocabularySource(for: row.sentence)
         if traitCollection.horizontalSizeClass == .regular {
             // iPad: a floating, undimmed sheet, so the clip and transcript stay in view
             // (and usable) beside it. Another line's breakdown replaces the open one.
@@ -3110,6 +3127,22 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         } else {
             navigationController?.pushViewController(scrub, animated: true)
         }
+    }
+
+    /// This clip as a saved word's source, pointing at `sentence` when the line is known.
+    private func vocabularySource(for sentence: ClipPayload.Sentence?) -> VocabularySource {
+        .clip(
+            id: clipID,
+            title: vocabularySourceClipTitle,
+            lineIndex: sentence?.index,
+            startSec: sentence?.startSec
+        )
+    }
+
+    /// The clip's title for a saved word's "Featured in" line. Nil while the title is still the bare id.
+    private var vocabularySourceClipTitle: String? {
+        guard let title, title != clipID else { return nil }
+        return title
     }
 
     /// "Report an Issue" on the line breakdown screen, with this line attached.
@@ -3181,10 +3214,11 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         onWordTapped?()
 
         let row = rows[rowIndex]
+        let reading = row.textCache.reading(for: surface, at: tokenIndex)
         let fragments = row.textView.mergedWordLineFragmentRectsInTextView(forTokenIndex: tokenIndex)
         guard !fragments.isEmpty else {
             trackTokenTapped()
-            presentDictionary(surface: surface, sentence: row.sentence)
+            presentDictionary(surface: surface, sentence: row.sentence, tokenReading: reading)
             return
         }
         if let previous = calloutToken, previous.sentence != rowIndex, rows.indices.contains(previous.sentence) {
@@ -3195,7 +3229,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         row.textView.setDefinitionSelectionHighlight(tokenIndex: tokenIndex)
 
         DefinitionCalloutPresenter.shared.presentOrUpdate(
-            content: .jmdict(surface: surface, sentence: row.sentence.textJP),
+            content: .jmdict(surface: surface, sentence: row.sentence.textJP, tokenReading: reading),
             surface: surface,
             lineFragments: fragments,
             in: row.textView,
@@ -3204,7 +3238,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
         ) { [weak self] surface in
             guard let self else { return }
             self.dismissCallout(animated: true)
-            self.presentDictionary(surface: surface, sentence: row.sentence)
+            self.presentDictionary(surface: surface, sentence: row.sentence, tokenReading: reading)
         }
     }
 
@@ -3237,7 +3271,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
     /// The sheet keeps the tapped token (聞きました) as the headword, names its form,
     /// and lists the dictionary form (聞く) under it.
-    private func presentDictionary(surface: String, sentence: ClipPayload.Sentence) {
+    private func presentDictionary(surface: String, sentence: ClipPayload.Sentence, tokenReading: String?) {
         playerView.pause()
         let present = { [weak self] in
             guard let self else { return }
@@ -3246,9 +3280,11 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 sentence: sentence.textJP,
                 lineEnglish: sentence.textEN,
                 keepsTappedFormAsHeadword: true,
+                tokenReading: tokenReading,
                 ranksSenses: true,
                 floating: Self.floatingSheetStyle,
                 analyticsSource: self.isOnboardingStage ? ClipAnalytics.onboarding : ClipAnalytics.clip,
+                vocabularySource: self.vocabularySource(for: sentence),
                 from: self
             )
         }
@@ -3688,3 +3724,11 @@ private final class ClipHighlightsSheetViewController: UIViewController {
     }
 }
 
+// MARK: - Saved word source
+
+extension ClipPlayerViewController: VocabularySourceProviding {
+    /// Fallback for a word saved straight from the player, with no line breakdown in between.
+    var vocabularySource: VocabularySource? {
+        vocabularySource(for: nil)
+    }
+}

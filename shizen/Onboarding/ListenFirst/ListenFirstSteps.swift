@@ -1230,13 +1230,19 @@ final class ListenFirstPlanStepViewController: NaturalPlanStepViewController {
         }
     }
 
-    /// Three rows from the answers.
+    /// Six rows so the build reads as real work; each is from the answers or the first lesson.
     override var planChecklist: [String] {
         let gentleStart = natural.level == .brandNew || natural.level == .kana
+        let lesson = ListenFirstContent.firstLesson(for: listen?.trackKind ?? .kaitoAndMika)
         return [
             "Starting you on the \(natural.track) track",
             "Setting transcripts to “\(natural.level.title)”",
             gentleStart ? "Easing playback a touch slower to start" : "Keeping playback at natural speed",
+            lesson.scenes.isEmpty
+                ? "Queuing up your first lesson"
+                : "Queuing up \(lesson.title): \(lesson.scenes.count) \(lesson.scenes.count == 1 ? "scene" : "scenes")",
+            "Turning on breakdowns for every line",
+            "Fitting it all into \(natural.minutesPerDay) min a day",
         ]
     }
 

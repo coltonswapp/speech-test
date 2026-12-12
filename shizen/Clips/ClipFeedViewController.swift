@@ -174,6 +174,9 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
     /// no Explore on the end page, and Clip Details tags don't link. To explore again
     /// the learner goes back to the root. Set before the feed loads.
     var allowsExploring = true
+    /// Clip Details still links to a channel's and tags' lists although `allowsExploring`
+    /// is off (the saved list). Set before the feed loads.
+    var linksFromDetails = false
     /// Line breakdowns open as sheets (`ClipPlayerViewController.presentsBreakdownAsSheet`).
     /// Set before the feed loads.
     var presentsBreakdownAsSheet = false
@@ -480,6 +483,7 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
             let page = ClipPlayerViewController(clipID: clip.clipID, preview: clip)
             page.isInFeed = true
             page.allowsExploring = allowsExploring
+            page.linksFromDetails = linksFromDetails
             page.presentsBreakdownAsSheet = presentsBreakdownAsSheet
             page.analyticsSource = analyticsSource
             page.onFeedPan = { [weak self] pan in

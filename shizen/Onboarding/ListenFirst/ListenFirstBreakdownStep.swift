@@ -71,7 +71,7 @@ final class ListenFirstBreakdownStepViewController: ListenFirstStepViewControlle
     }
 
     private func askForEnglish() {
-        chat?.play([.tutorText("Not sure what a line means? Swipe left.")]) { [weak self] in
+        chat?.play([.tutorText("Not sure what a line means? **Swipe left.**")]) { [weak self] in
             guard let self, let swipeLine = self.swipeLine else { return }
             swipeLine.isRevealEnabled = true
             self.nudge(swipeLine, toward: .revealEnglish, after: 0.8)
@@ -82,7 +82,7 @@ final class ListenFirstBreakdownStepViewController: ListenFirstStepViewControlle
     private func askForBreakdown() {
         advanceProgressBeat(to: 1)
         timeline.after(0.6) { [weak self] in
-            self?.chat?.play([.tutorText("Not sure how it's built? Swipe right to take it apart.")]) { [weak self] in
+            self?.chat?.play([.tutorText("Not sure how it's built? **Swipe right** to take it apart.")]) { [weak self] in
                 guard let self, let swipeLine = self.swipeLine,
                       let script = ListenFirstContent.breakdowns[self.line.japanese] else { return }
                 let line = self.line
@@ -103,7 +103,7 @@ final class ListenFirstBreakdownStepViewController: ListenFirstStepViewControlle
         advanceProgressBeat(to: 2)
         timeline.after(0.3) { [weak self] in
             self?.chat?.play([
-                .tutorText("Left for the English, right to take it apart. Every line in a lesson works this way."),
+                .tutorText("**Left** for the English, **right** to take it apart. Every line in a lesson works this way."),
             ]) { [weak self] in
                 self?.revealCTA("Try the whole conversation")
             }

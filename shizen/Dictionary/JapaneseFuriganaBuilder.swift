@@ -103,6 +103,9 @@ final class FuriganaTranscriptLabel: UILabel {
     private var tokenHighlightIsFullHeight = false
     private var tokenHighlightFillColor = tokenSyncHighlightColor
 
+    /// Text tagged with this (value: `UIColor`) gets a highlighter stroke painted behind it.
+    static let markerHighlightKey = NSAttributedString.Key("shizen.markerHighlight")
+
     /// Tappable word ranges (UTF-16, in `attributedText`), each drawn with a thin
     /// underline like the clips transcript. Empty draws nothing.
     var underlinedRanges: [NSRange] = [] {
@@ -366,6 +369,7 @@ final class FuriganaTranscriptLabel: UILabel {
             return
         }
         drawTokenHighlight(in: drawRect)
+        drawMarkerHighlights(in: drawRect, attributed: attributedText)
         drawTokenUnderlines(in: drawRect)
         if attributedTextHasRuby {
             // Do not ask Core Text to paint ruby. `NSAttributedString.draw`
@@ -550,6 +554,41 @@ final class FuriganaTranscriptLabel: UILabel {
                 min(highlight.width, highlight.height) / 2
             )
             UIBezierPath(roundedRect: highlight, cornerRadius: radius).fill()
+        }
+    }
+
+    // MARK: Marker highlights
+
+    /// A highlighter swipe behind each `markerHighlightKey` run, one per line it spans: from just
+    /// under the baseline to a bit over the x-height, so it sits low like a real marker, with
+    /// ends slanted the way a chisel tip leaves them.
+    private func drawMarkerHighlights(in drawRect: CGRect, attributed: NSAttributedString) {
+        let full = NSRange(location: 0, length: attributed.length)
+        attributed.enumerateAttribute(Self.markerHighlightKey, in: full, options: []) { value, range, _ in
+            guard let color = value as? UIColor, range.length > 0 else { return }
+            let font = attributed.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
+                ?? baseFont
+            let top = font.xHeight + font.pointSize * 0.12
+            let bottom = font.pointSize * 0.14
+            let slant = font.pointSize * 0.12
+            let overhang = font.pointSize * 0.18
+            color.setFill()
+            for segment in textSegments(for: range, in: drawRect) {
+                // Kept inside the label: anything past its bounds is clipped flat.
+                let minX = max(bounds.minX, segment.rect.minX - overhang)
+                let maxX = min(bounds.maxX, segment.rect.maxX + overhang)
+                let minY = max(bounds.minY, segment.baselineY - top)
+                let maxY = min(bounds.maxY, segment.baselineY + bottom)
+                guard maxX - minX > slant * 2, maxY > minY else { continue }
+                // Fill only: stroking a see-through fill doubles the alpha into an outline.
+                let path = UIBezierPath()
+                path.move(to: CGPoint(x: minX + slant, y: minY))
+                path.addLine(to: CGPoint(x: maxX, y: minY + 1))
+                path.addLine(to: CGPoint(x: maxX - slant, y: maxY))
+                path.addLine(to: CGPoint(x: minX, y: maxY - 1))
+                path.close()
+                path.fill()
+            }
         }
     }
 
@@ -1114,7 +1153,8 @@ enum JapaneseFuriganaBuilder {
         for text: String,
         font: UIFont,
         textColor: UIColor,
-        inSentence sentence: String? = nil
+        inSentence sentence: String? = nil,
+        tokenReading: String? = nil
     ) -> NSAttributedString {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -1123,7 +1163,7 @@ enum JapaneseFuriganaBuilder {
 
         let sentenceKey = sentence?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cacheKey =
-            "\(trimmed)|\(sentenceKey)|\(font.fontName)|\(font.pointSize)|\(textColor.cgColor.hashValue)|\(transcriptRubyTopInset(for: font))|\(transcriptLineSpacing)|\(rubyLayoutRevision)" as NSString
+            "\(trimmed)|\(sentenceKey)|\(tokenReading ?? "")|\(font.fontName)|\(font.pointSize)|\(textColor.cgColor.hashValue)|\(transcriptRubyTopInset(for: font))|\(transcriptLineSpacing)|\(rubyLayoutRevision)" as NSString
         if let cached = cache.object(forKey: cacheKey) {
             return cached
         }
@@ -1135,7 +1175,13 @@ enum JapaneseFuriganaBuilder {
                 .foregroundColor: textColor,
             ]
         )
-        applyFurigana(to: base, text: trimmed, font: font, inSentence: sentence)
+        if let tokenReading, let ruby = JapaneseTokenizer.alignedRuby(
+            for: trimmed, range: trimmed.startIndex..<trimmed.endIndex, reading: tokenReading
+        ) {
+            applyFurigana(to: base, text: trimmed, font: font, annotations: ruby)
+        } else {
+            applyFurigana(to: base, text: trimmed, font: font, inSentence: sentence)
+        }
 
         let result = NSAttributedString(attributedString: base)
         cache.setObject(result, forKey: cacheKey)
@@ -1148,13 +1194,14 @@ enum JapaneseFuriganaBuilder {
     static func attributedString(
         joining tokens: [String],
         font: UIFont,
-        textColor: UIColor
+        textColor: UIColor,
+        inSentence sentence: String? = nil
     ) -> NSAttributedString {
         let pieces = tokens
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard pieces.count > 1 else {
-            return attributedString(for: pieces.first ?? "", font: font, textColor: textColor)
+            return attributedString(for: pieces.first ?? "", font: font, textColor: textColor, inSentence: sentence)
         }
 
         let paragraph = wrappingFuriganaParagraphStyle(font: font)
@@ -1166,7 +1213,9 @@ enum JapaneseFuriganaBuilder {
         let result = NSMutableAttributedString()
         for (index, piece) in pieces.enumerated() {
             let pieceString = NSMutableAttributedString(string: piece, attributes: attrs)
-            applyFurigana(to: pieceString, text: piece, font: font, paragraphStyle: paragraph)
+            // Read each piece from the line so お越しください matches the
+            // sentence ruby (おこし), not MeCab's isolated guess (おごし).
+            applyFurigana(to: pieceString, text: piece, font: font, paragraphStyle: paragraph, inSentence: sentence)
             result.append(gluingCharactersForTokenWrap(pieceString))
             if index < pieces.count - 1 {
                 result.append(NSAttributedString(string: "\u{200B}", attributes: attrs))
@@ -1282,6 +1331,61 @@ enum JapaneseFuriganaBuilder {
                 .foregroundColor: textColor,
             ]
         )
+        applyFurigana(
+            to: base,
+            text: trimmed,
+            font: font,
+            paragraphStyle: dialogueBubbleParagraphStyle(
+                font: font,
+                hasFurigana: textHasFurigana(trimmed)
+            )
+        )
+
+        let result = DialogueContentLineWrap.preparingForLayout(base)
+        cache.setObject(result, forKey: cacheKey)
+        return result
+    }
+
+    /// A bubble line with a highlighter stroke in `highlightColor` behind some words (drawn by
+    /// `FuriganaTranscriptLabel` from `markerHighlightKey`). `highlights` are UTF-16 ranges into
+    /// `text` as given (before trimming); they're tagged before furigana and line-wrap glue, so
+    /// the joiners those insert carry the tag along instead of shifting it.
+    static func dialogueBubbleAttributedString(
+        for text: String,
+        font: UIFont,
+        textColor: UIColor,
+        highlights: [NSRange],
+        highlightColor: UIColor
+    ) -> NSAttributedString {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !highlights.isEmpty else {
+            return dialogueBubbleAttributedString(for: text, font: font, textColor: textColor)
+        }
+
+        let rangesKey = highlights.map { "\($0.location):\($0.length)" }.joined(separator: ",")
+        let cacheKey =
+            "dialogue-bubble-highlight|\(trimmed)|\(font.fontName)|\(font.pointSize)|\(textColor.cgColor.hashValue)|\(rangesKey)|\(highlightColor.cgColor.hashValue)|\(rubyLayoutRevision)" as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached
+        }
+
+        let base = NSMutableAttributedString(
+            string: trimmed,
+            attributes: [
+                .font: font,
+                .foregroundColor: textColor,
+            ]
+        )
+        // Trimmed text starts at the first non-whitespace character, so its first match is that offset.
+        let leading = (text as NSString).range(of: trimmed).location
+        let length = base.length
+        for range in highlights {
+            let start = max(0, range.location - leading)
+            let end = min(length, range.location + range.length - leading)
+            guard end > start else { continue }
+            let shifted = NSRange(location: start, length: end - start)
+            base.addAttribute(FuriganaTranscriptLabel.markerHighlightKey, value: highlightColor, range: shifted)
+        }
         applyFurigana(
             to: base,
             text: trimmed,

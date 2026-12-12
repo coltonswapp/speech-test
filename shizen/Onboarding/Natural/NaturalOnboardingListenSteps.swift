@@ -309,6 +309,12 @@ class NaturalPlanStepViewController: TutorPlanStepViewController {
     // MARK: Listening-flow hooks
 
     var statUnit: String { "scenes heard" }
+    var listeningMessages: [TutorChatView.Message] { statReactions.map { .tutorJapanese($0) } }
+
+    func listeningChart(minutes: Int) -> (view: UIView, play: () -> Void) {
+        let stat = NaturalListeningStatView(minutesPerDay: minutes, unit: statUnit, footnote: statFootnote)
+        return (stat, { [timeline] in stat.play(on: timeline) })
+    }
     var statFootnote: String? { nil }
     var statReactions: [TutorLine] {
         [
@@ -370,18 +376,18 @@ class NaturalPlanStepViewController: TutorPlanStepViewController {
         ])
         scrollUnderHeader(chat, scrollView: chat.scrollContainer)
 
-        let stat = NaturalListeningStatView(minutesPerDay: minutes, unit: statUnit, footnote: statFootnote)
+        let stat = listeningChart(minutes: minutes)
         timeline.after(0.2) { [weak self] in
             guard let self else { return }
-            chat.appendCustom(stat)
+            chat.appendCustom(stat.view)
             self.timeline.after(0.35) { [weak self] in
-                guard let self else { return }
-                stat.play(on: self.timeline)
+                guard self != nil else { return }
+                stat.play()
                 HapticsHelper.lightHaptic()
             }
         }
         timeline.after(2.1) { [weak self] in
-            chat.play(self?.statReactions.map { .tutorJapanese($0) } ?? []) { [weak self] in
+            chat.play(self?.listeningMessages ?? []) { [weak self] in
                 self?.continueOnCTA("Build my path") { [weak self] in
                     UIView.animate(withDuration: AnimationDefaults.standardDuration, animations: {
                         chat.alpha = 0
@@ -649,6 +655,7 @@ class NaturalCommitStepViewController: NaturalStepViewController {
 
     // MARK: Copy hooks
 
+    var holdsToCommit: Bool { false }
     /// What the slider promises, shown above it.
     var promiseCaption: String { "I'll finish Lesson 1, start to end." }
     /// Hana's ask, before the slider comes in.
@@ -709,7 +716,8 @@ class NaturalCommitStepViewController: NaturalStepViewController {
         let slider = OnboardingDetentSliderView(detentCount: 2)
         slider.showsTicks = false
         slider.rampsHaptics = true
-        slider.trackTitle = "Slide to promise"
+        slider.trackTitle = holdsToCommit ? "Hold to commit" : "Slide to promise"
+        if holdsToCommit { slider.enableHoldToCommit() }
         slider.onRelease = { [weak self] index in
             guard index == 1 else { return }
             self?.commit()

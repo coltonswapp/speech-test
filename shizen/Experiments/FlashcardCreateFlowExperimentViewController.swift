@@ -153,8 +153,7 @@ final class FlashcardCreateFlowExperimentViewController: UIViewController {
     private func launchFlight(option: FlashcardFormOption, card: UIView, onFlightStart: @escaping () -> Void) {
         FlashcardIslandFlight.shared.launch(
             from: card,
-            title: "Created flashcard",
-            word: option.headword,
+            title: "Created Flashcard",
             tuning: tuning,
             onFlightStart: onFlightStart
         )

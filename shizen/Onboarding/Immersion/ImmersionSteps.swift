@@ -44,7 +44,7 @@ class ImmersionStepViewController: TutorStepViewController {
 // MARK: - Start · Hello
 
 /// The Natural hello (name, level) with three plain-language levels, leading into why immersion works.
-final class ImmersionIntroStepViewController: NaturalIntroStepViewController {
+class ImmersionIntroStepViewController: NaturalIntroStepViewController {
 
     override var levelOptions: [(level: TutorLevel, title: String)] {
         [
@@ -82,9 +82,9 @@ final class ImmersionWhyStepViewController: ImmersionStepViewController {
     override func play() {
         timeline.after(0.35) { [weak self] in
             self?.chat?.play([
-                .tutorText("Linguist Stephen Krashen calls it comprehensible input."),
+                .tutorText("Linguist Stephen Krashen calls it **comprehensible input**."),
                 .tutorText("You pick up a language by understanding real messages, just a little above your level. The rules sink in on their own."),
-                .tutorText("So the trick is simple: hear a lot of Japanese you can almost understand."),
+                .tutorText("So the trick is simple: hear a lot of Japanese you can **almost** understand."),
             ]) { [weak self] in
                 self?.showFacts()
             }
@@ -104,12 +104,12 @@ final class ImmersionWhyStepViewController: ImmersionStepViewController {
             ],
             footnote: "At just 10 minutes a day, every day."
         )
-        chat.appendCustom(card)
+        chat.appendInBubbleColumn(card)
         HapticsHelper.lightHaptic()
         timeline.after(0.9) { [weak self] in
             self?.chat?.play([
                 .tutorText("That's what Shizen is for. Lots of real Japanese, a little every day."),
-                .tutorText("We use two methods. Let me show you."),
+                .tutorText("We use **two methods**. Let me show you."),
             ]) { [weak self] in
                 self?.revealCTA("Show me")
             }
@@ -233,7 +233,11 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
     }
 
     override func buildStage() {
-        setupOnboarding(title: "Method 1 · Story lessons", subtitle: "Hand-crafted audio, made for listening.")
+        if immersion.listeningGoal != nil {
+            setupOnboarding(title: "Japanese you can follow", subtitle: "Short stories with help whenever you need it.")
+        } else {
+            setupOnboarding(title: "Method 1 · Story lessons", subtitle: "Hand-crafted audio, made for listening.")
+        }
         removePlayers()
         loadTask?.cancel()
         isRevealed = false
@@ -272,6 +276,11 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
         let level = immersion.jlptLevel
         // The clips screen is next: get its clips and first player loading now.
         immersion.clipPreloader.start(level: level)
+        if immersion.listeningGoal != nil, let scenes = ImmersionV2.storyScenes() {
+            spinner.stopAnimating()
+            installScenes(scenes)
+            return
+        }
         loadTask = Task { [weak self] in
             let scenes = await ImmersionContent.previewScenes(level: level)
             guard !Task.isCancelled, let self else { return }
@@ -348,6 +357,9 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
 
         players = scenes.enumerated().map { index, scene in
             let player = ImmersionLessonPreviewViewController(scene: scene)
+            if immersion.listeningGoal != nil, scene.scenario.id.hasPrefix("train-station/") {
+                player.sceneImageName = "train-station"
+            }
             pager.host(player, at: index, in: self)
             return player
         }
@@ -365,13 +377,15 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
         currentPlayer?.playFromHost()
         timeline.after(0.7) { [weak self] in
             guard let self else { return }
-            self.guide?.say("Every lesson is a story told in short scenes.")
+            self.guide?.say(self.immersion.listeningGoal == nil || self.scenes.first?.scenario.id != "train-station/asking-the-price"
+                ? "Every lesson is a story told in short scenes."
+                : "Listen for the price question again. This time you’ll hear the answer.")
             self.timeline.after(3.2) { [weak self] in
                 guard let self, !self.hasSwiped else { return }
-                self.guide?.say("Listen along, and tap any word to see what it means.")
+                self.guide?.say("Listen along, and **tap any word** to see what it means.")
                 self.timeline.after(5) { [weak self] in
                     guard let self, self.scenes.count > 1, !self.hasSwiped else { return }
-                    self.guide?.say("Swipe for another scene.")
+                    self.guide?.say("**Swipe** for another scene.")
                 }
             }
         }
@@ -399,7 +413,7 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
         pausedForSwipe = false
         guard isNewPage, !hasSwiped else { return }
         hasSwiped = true
-        guide?.say("Each lesson is a few scenes like these. Tap Next when you're ready.")
+        guide?.say("Each lesson is a few scenes like these. **Tap Next** when you're ready.")
         showCTA()
     }
 
@@ -425,6 +439,8 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
 /// two YouTube embeds load ahead of the swipe.
 final class ImmersionClipsStepViewController: ImmersionStepViewController {
 
+    var clipsTitle = "Method 2 · Real clips"
+
     /// Seconds before Next shows without a swipe or a word tap.
     private static let ctaDelay: TimeInterval = 8
 
@@ -443,6 +459,7 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
     private var isRevealed = false
     private var hasRevealedCTA = false
     private var hasPlayedIn = false
+    private var sharedPhrase: String?
     private var hasTappedWord = false
     private var hasSwiped = false
 
@@ -462,7 +479,9 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
     }
 
     override func buildStage() {
-        setupOnboarding(title: "Method 2 · Real clips", subtitle: "Real Japanese, picked for your level.")
+        setupOnboarding(title: clipsTitle, subtitle: immersion.listeningGoal == nil
+            ? "Real Japanese, picked for your level."
+            : "Real voices, with the same help a tap away.")
         removePlayers()
         loadTask?.cancel()
         isRevealed = false
@@ -559,6 +578,13 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
     /// over the transcript's end instead of resizing the players.
     private func installClips(_ clips: [ImmersionContent.TasteClip]) {
         self.clips = clips
+        if immersion.listeningGoal != nil, let match = ImmersionV2.match(in: clips) {
+            let first = self.clips.remove(at: match.index)
+            self.clips.insert(first, at: 0)
+            sharedPhrase = match.phrase
+        } else {
+            sharedPhrase = nil
+        }
         players = Array(repeating: nil, count: clips.count)
         currentPage = 0
 
@@ -609,15 +635,19 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         currentPlayer?.startPlayback()
         timeline.after(0.7) { [weak self] in
             guard let self else { return }
-            self.guide?.say(self.clips.count > 1
-                ? "These are real clips, picked for your level."
-                : "This is a real clip, picked for your level.")
+            if let phrase = self.sharedPhrase, self.currentPage == 0 {
+                self.guide?.say("Listen for **\(phrase)** from the station story.")
+            } else {
+                self.guide?.say(self.clips.count > 1
+                    ? "These are real clips, picked for **your level**."
+                    : "This is a real clip, picked for **your level**.")
+            }
             self.timeline.after(3.2) { [weak self] in
                 guard let self, !self.hasTappedWord, !self.hasSwiped else { return }
-                self.guide?.say("Tap any word to see what it means.")
+                self.guide?.say("**Tap any word** to see what it means.")
                 self.timeline.after(5) { [weak self] in
                     guard let self, self.clips.count > 1, !self.hasTappedWord, !self.hasSwiped else { return }
-                    self.guide?.say("Not your thing? Swipe for another.")
+                    self.guide?.say("Not your thing? **Swipe** for another.")
                 }
             }
         }
@@ -658,8 +688,8 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         guard !hasTappedWord else { return }
         hasTappedWord = true
         guide?.say(hasSwiped || clips.count < 2
-            ? "Nice! Tap Next when you're ready."
-            : "Nice! Swipe for another, or tap Next.")
+            ? "Nice! **Tap Next** when you're ready."
+            : "Nice! **Swipe** for another, or **tap Next**.")
         showCTA()
     }
 
@@ -667,8 +697,8 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         guard !hasSwiped else { return }
         hasSwiped = true
         guide?.say(hasTappedWord
-            ? "You'll get a few of these daily. Tap Next!"
-            : "You'll get a few of these daily. Tap a word!")
+            ? "You'll get a few of these daily. **Tap Next!**"
+            : "You'll get a few of these daily. **Tap a word!**")
         showCTA()
     }
 
@@ -684,7 +714,7 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
 
 /// Daily minutes, each shown as the lessons and clips it holds; the eight-week stat; a faux
 /// "building your plan" checklist; then the day's mix.
-final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
+class ImmersionPlanStepViewController: NaturalPlanStepViewController {
 
     private var immersion: ImmersionSession { natural as! ImmersionSession }
 
@@ -695,21 +725,59 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
             "A scene takes about three minutes. Most clips, about one.",
             ImmersionContent.minuteOptions.enumerated().map { index, minutes in
                 let icon = icons.indices.contains(index) ? icons[index] : "🎧"
-                return (minutes, "\(icon)  \(minutes) min · \(ImmersionContent.DailyMix(minutes: minutes).summary)")
+                return (minutes, "\(icon)  \(minutes) min a day")
             }
         )
+    }
+
+    /// What the minutes hold, so "10 min" reads as something concrete.
+    override func planOptionDetail(minutes: Int) -> String? {
+        "That's \(ImmersionContent.DailyMix(minutes: minutes).summary)"
     }
 
     override var planGeneratingTitle: String { "Building your plan…" }
     override var planGeneratingSubtitle: String { "Hana is lining up what you'll hear." }
 
+    /// Six rows so the build reads as real work; each is from the answers or the day's mix.
     override var planChecklist: [String] {
         let mix = immersion.dailyMix
         return [
             "Matching lessons and clips to \(natural.track) Japanese",
+            "Setting transcripts to “\(natural.level.title)”",
             "Starting you on \(immersion.firstLesson.title)",
-            "Lining up \(mix.clips) clips a day at your level",
+            "Picking \(mix.scenes) story \(mix.scenes == 1 ? "scene" : "scenes") a day",
+            "Lining up \(mix.clips) \(mix.clips == 1 ? "clip" : "clips") a day at your level",
+            "Fitting it all into \(natural.minutesPerDay) min a day",
         ]
+    }
+
+    /// Where Hana works while the plan builds: the empty CTA area, under the checklist.
+    private let hanaSpot = UIView()
+    private static let hanaSize: CGFloat = 120
+
+    override func buildStage() {
+        super.buildStage()
+        // On `view`, below the clipped stage. Re-added each build so constraints don't pile up.
+        hanaSpot.removeFromSuperview()
+        hanaSpot.translatesAutoresizingMaskIntoConstraints = false
+        hanaSpot.isUserInteractionEnabled = false
+        view.addSubview(hanaSpot)
+        NSLayoutConstraint.activate([
+            hanaSpot.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            hanaSpot.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
+            hanaSpot.widthAnchor.constraint(equalToConstant: Self.hanaSize),
+            hanaSpot.heightAnchor.constraint(equalToConstant: Self.hanaSize),
+        ])
+    }
+
+    /// She steps out of the stat chat and gets to work at the bottom while the checklist runs;
+    /// the plan's chat flies her back in once it's built.
+    override func willGeneratePlan() {
+        guard let hanaStage else { return }
+        if let frame = interludeChat?.detachMascot() {
+            hanaStage.appear(at: frame)
+        }
+        hanaStage.dock(at: hanaSpot, expression: MascotPreset.working.expression)
     }
 
     override var statUnit: String { "listens" }
@@ -719,11 +787,7 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
     }
 
     override var statReactions: [TutorLine] {
-        [
-            TutorLine("うわー！8週間でこんなに聞けるの？", "Whoa, you'll hear this much in 8 weeks?"),
-            TutorLine("毎日ちょっとずつで大丈夫。", "A little every day is all it takes."),
-            TutorLine("頑張ろうね！", "Let's do this!"),
-        ]
+        [TutorLine("毎日ちょっとずつで大丈夫。", "A little every day is all it takes.")]
     }
 
     override var planReadyHeader: (title: String, subtitle: String) {
@@ -742,7 +806,7 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
                     symbol: "headphones",
                     tint: TutorPalette.sakura,
                     title: "\(mix.scenes) story \(mix.scenes == 1 ? "scene" : "scenes")",
-                    detail: "From \(immersion.firstLesson.title)",
+                    detail: immersion.listeningGoal == nil ? "From \(immersion.firstLesson.title)" : "Follow the dialogue line by line",
                     weight: CGFloat(mix.scenes * 3)
                 ),
                 ImmersionDailyMixCard.Row(
@@ -781,11 +845,9 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
         "Lessons build your ear. Clips put it to work. Both are immersion."
     }
 
+    /// One line: the header already says the plan is ready.
     override var pathReadyLines: [TutorLine] {
-        [
-            TutorLine("プラン、できたよ！", "Your plan is ready!"),
-            TutorLine("レッスンも動画も、毎日ちょっとずつね。", "Lessons and videos, a little each day."),
-        ]
+        [TutorLine("頑張ろうね！", "Let's do this!")]
     }
 }
 
@@ -1040,7 +1102,7 @@ final class ImmersionDailyMixCard: UIView {
 // MARK: - Commitment · Promise
 
 /// Slide to promise the daily minutes they just picked on the plan step.
-final class ImmersionCommitStepViewController: NaturalCommitStepViewController {
+class ImmersionCommitStepViewController: NaturalCommitStepViewController {
 
     private var minutes: Int { natural.minutesPerDay }
 
@@ -1067,7 +1129,7 @@ final class ImmersionCommitStepViewController: NaturalCommitStepViewController {
 // MARK: - Hard sell · Welcome
 
 /// The last screen, after the paywall: a warm welcome and what's waiting. The CTA closes the flow.
-final class ImmersionWelcomeStepViewController: TutorReadyStepViewController {
+class ImmersionWelcomeStepViewController: TutorReadyStepViewController {
 
     override var locksOnboardingBack: Bool { true }
     override var hidesOnboardingProgress: Bool { true }

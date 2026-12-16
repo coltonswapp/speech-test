@@ -63,7 +63,6 @@ enum CSFeedbackSetup {
             pageBackground: ExperimentPalette.pageBackground,
             sendButton: .yellow,
             configureSheet: { sheet in
-                sheet.applySolidNonLargeBackground(ExperimentPalette.pageBackground)
             },
             showToast: { presenter, toast in
                 presenter.showToast(text: toast.text, sentiment: toast.kind == .error ? .negative : .positive)

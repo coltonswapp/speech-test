@@ -163,7 +163,6 @@ final class WhatsNewSheetController: UINavigationController, UIAdaptivePresentat
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
             sheet.prefersEdgeAttachedInCompactHeight = true
-            sheet.applySolidNonLargeBackground(ExperimentPalette.pageBackground)
         }
 
         let whatsNew = WhatsNewViewController(release: release, version: version)

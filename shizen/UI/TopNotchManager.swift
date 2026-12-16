@@ -9,32 +9,43 @@
 
 import UIKit
 
+/// Console diagnostics, compiled out of Release.
+private func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+    print(message())
+    #endif
+}
+
 final class TopNotchManager {
 
     static let shared = TopNotchManager()
 
-    /// The exclusion area (“notch” / Dynamic Island cutout) in screen coordinates.
-    static var exclusionRect: CGRect = {
-        let screen = UIScreen.main
-        print("[TopNotchManager] UIScreen.main.bounds: \(screen.bounds) scale: \(screen.scale)")
-        guard let exclusionArea = screen.value(forKey: "_" + "exclusion" + "Area") as? NSObject else {
-            print("[TopNotchManager] KVC _exclusionArea unavailable — returning .zero")
+    /// The island or notch cutout in screen coordinates, estimated from the top safe-area inset and
+    /// the cutout's published size (no private UIKit). `.zero` on devices without a cutout, or
+    /// before a window exists.
+    static var exclusionRect: CGRect {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }
+        guard let window else { return .zero }
+        let top = window.safeAreaInsets.top
+        let screenWidth = window.screen.bounds.width
+        let size: CGSize
+        let y: CGFloat
+        if top >= 51 {
+            // Dynamic Island.
+            size = CGSize(width: 125, height: 37)
+            y = 11
+        } else if top >= 44 {
+            // Notch.
+            size = CGSize(width: 162, height: 33)
+            y = 0
+        } else {
             return .zero
         }
-        print("[TopNotchManager] exclusionArea type: \(type(of: exclusionArea))")
-        for key in ["rect", "frame", "bounds"] {
-            if exclusionArea.responds(to: NSSelectorFromString(key)),
-               let value = exclusionArea.value(forKey: key) {
-                print("[TopNotchManager] exclusionArea.\(key): \(value)")
-            }
-        }
-        guard let rect = exclusionArea.value(forKey: "rect") as? CGRect else {
-            print("[TopNotchManager] exclusionArea.rect missing or wrong type — returning .zero")
-            return .zero
-        }
-        print("[TopNotchManager] raw exclusionRect: \(rect)")
-        return rect
-    }()
+        return CGRect(x: (screenWidth - size.width) / 2, y: y, width: size.width, height: size.height)
+    }
 
     private(set) var isVisible = false
     private(set) var currentExclusionRect: CGRect = .zero
@@ -49,10 +60,7 @@ final class TopNotchManager {
     private var preferredWindowScene: UIWindowScene?
 
     private let modelOverrides: [String: (scale: CGFloat, heightFactor: CGFloat, radius: CGFloat)] = [:]
-    private let modelSeriesOverrides: [String: (scale: CGFloat, heightFactor: CGFloat, radius: CGFloat)] = [
-        "iPhone13": (scale: 0.95, heightFactor: 1.0, radius: 27),
-        "iPhone14": (scale: 0.75, heightFactor: 0.75, radius: 24),
-    ]
+    private let modelSeriesOverrides: [String: (scale: CGFloat, heightFactor: CGFloat, radius: CGFloat)] = [:]
 
     private init() {}
 
@@ -116,7 +124,7 @@ final class TopNotchManager {
 
     func updateExtensionHeight(_ height: CGFloat) {
         let clamped = max(0, height)
-        print("[TopNotchManager] updateExtensionHeight \(extensionHeight) → \(clamped)")
+        debugLog("[TopNotchManager] updateExtensionHeight \(extensionHeight) → \(clamped)")
         extensionHeight = clamped
         updateHostedFrame()
     }
@@ -150,14 +158,14 @@ final class TopNotchManager {
 
     private func installHostedViewInOverlayWindow() {
         guard attachHostedViewToWindow() else {
-            print("[TopNotchManager] installHostedViewInOverlayWindow: attach failed, retrying next run loop")
+            debugLog("[TopNotchManager] installHostedViewInOverlayWindow: attach failed, retrying next run loop")
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isVisible || self.hostedView != nil else { return }
                 if self.attachHostedViewToWindow() {
                     self.updateHostedFrame()
                     self.printExclusionDiagnostics(context: "show(retry after attach)")
                 } else {
-                    print("[TopNotchManager] installHostedViewInOverlayWindow: attach failed on retry")
+                    debugLog("[TopNotchManager] installHostedViewInOverlayWindow: attach failed on retry")
                 }
             }
             return
@@ -171,7 +179,7 @@ final class TopNotchManager {
     private func attachHostedViewToWindow() -> Bool {
         if overlayWindow == nil {
             guard let windowScene = resolveWindowScene() else {
-                print("[TopNotchManager] attachHostedViewToWindow failed: no UIWindowScene")
+                debugLog("[TopNotchManager] attachHostedViewToWindow failed: no UIWindowScene")
                 cannotShowReason = "No UIWindowScene available."
                 return false
             }
@@ -184,13 +192,13 @@ final class TopNotchManager {
             window.isHidden = false
             overlayWindow = window
             window.frame = windowScene.coordinateSpace.bounds
-            print("[TopNotchManager] created overlayWindow on scene activationState=\(windowScene.activationState.rawValue)")
+            debugLog("[TopNotchManager] created overlayWindow on scene activationState=\(windowScene.activationState.rawValue)")
         }
 
         guard let window = overlayWindow,
               let container = window.rootViewController?.view,
               let view = hostedView else {
-            print("[TopNotchManager] attachHostedViewToWindow failed: missing window, container, or hostedView")
+            debugLog("[TopNotchManager] attachHostedViewToWindow failed: missing window, container, or hostedView")
             return false
         }
 
@@ -203,40 +211,40 @@ final class TopNotchManager {
 
     private func resolveWindowScene() -> UIWindowScene? {
         if let preferredWindowScene {
-            print("[TopNotchManager] resolveWindowScene: using caller-provided scene")
+            debugLog("[TopNotchManager] resolveWindowScene: using caller-provided scene")
             return preferredWindowScene
         }
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
 
         if let scene = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.windowScene {
-            print("[TopNotchManager] resolveWindowScene: keyWindow scene")
+            debugLog("[TopNotchManager] resolveWindowScene: keyWindow scene")
             return scene
         }
 
         for state: UIScene.ActivationState in [.foregroundActive, .foregroundInactive] {
             if let scene = scenes.first(where: { $0.activationState == state }) {
-                print("[TopNotchManager] resolveWindowScene: activationState=\(state.rawValue)")
+                debugLog("[TopNotchManager] resolveWindowScene: activationState=\(state.rawValue)")
                 return scene
             }
         }
 
         if let scene = scenes.first {
-            print("[TopNotchManager] resolveWindowScene: first connected scene")
+            debugLog("[TopNotchManager] resolveWindowScene: first connected scene")
             return scene
         }
 
-        print("[TopNotchManager] resolveWindowScene: no scene found")
+        debugLog("[TopNotchManager] resolveWindowScene: no scene found")
         return nil
     }
 
     @objc private func updateHostedFrame() {
         guard let view = hostedView else {
-            print("[TopNotchManager] updateHostedFrame skipped: no hostedView")
+            debugLog("[TopNotchManager] updateHostedFrame skipped: no hostedView")
             return
         }
         guard let window = overlayWindow else {
-            print("[TopNotchManager] updateHostedFrame skipped: no overlayWindow")
+            debugLog("[TopNotchManager] updateHostedFrame skipped: no overlayWindow")
             return
         }
 
@@ -257,7 +265,7 @@ final class TopNotchManager {
         if extensionHeight <= 0 {
             view.frame = exclusion
             applyCornerStyling(to: view, radius: cornerRadius, roundBottomOnly: exclusion.origin.y == 0)
-            print(
+            debugLog(
                 "[TopNotchManager] updateHostedFrame collapsed"
                 + " hostedView.frame=\(view.frame)"
                 + " hostedView.screenFrame=\(view.convert(view.bounds, to: nil))"
@@ -271,7 +279,7 @@ final class TopNotchManager {
                 height: exclusion.height + extensionHeight
             )
             view.layer.mask = nil
-            print(
+            debugLog(
                 "[TopNotchManager] updateHostedFrame expanded"
                 + " hostedView.frame=\(view.frame)"
                 + " exclusion=\(exclusion)"
@@ -290,18 +298,18 @@ final class TopNotchManager {
             .first { $0.isKeyWindow }
         let safeArea = keyWindow?.safeAreaInsets ?? .zero
 
-        print("[TopNotchManager] — \(context) —")
-        print("[TopNotchManager]   modelIdentifier: \(modelId)")
-        print("[TopNotchManager]   raw exclusionRect: \(raw)")
-        print("[TopNotchManager]   adjusted exclusionFrame: \(adjusted)")
+        debugLog("[TopNotchManager] — \(context) —")
+        debugLog("[TopNotchManager]   modelIdentifier: \(modelId)")
+        debugLog("[TopNotchManager]   raw exclusionRect: \(raw)")
+        debugLog("[TopNotchManager]   adjusted exclusionFrame: \(adjusted)")
         if raw != adjusted {
-            print("[TopNotchManager]   (adjusted via model series override)")
+            debugLog("[TopNotchManager]   (adjusted via model series override)")
         }
-        print("[TopNotchManager]   keyWindow.safeAreaInsets: \(safeArea)")
-        print("[TopNotchManager]   overlayWindow.frame: \(overlayWindow?.frame.debugDescription ?? "nil")")
-        print("[TopNotchManager]   hostedView.frame: \(hostedView?.frame.debugDescription ?? "nil")")
+        debugLog("[TopNotchManager]   keyWindow.safeAreaInsets: \(safeArea)")
+        debugLog("[TopNotchManager]   overlayWindow.frame: \(overlayWindow?.frame.debugDescription ?? "nil")")
+        debugLog("[TopNotchManager]   hostedView.frame: \(hostedView?.frame.debugDescription ?? "nil")")
         if let hostedView {
-            print("[TopNotchManager]   hostedView.screenFrame: \(hostedView.convert(hostedView.bounds, to: nil))")
+            debugLog("[TopNotchManager]   hostedView.screenFrame: \(hostedView.convert(hostedView.bounds, to: nil))")
         }
     }
 
@@ -338,7 +346,7 @@ final class TopNotchManager {
         let newX = rawRect.origin.x + (rawRect.width - newWidth) / 2
         let newHeight = rawRect.height * override.heightFactor
         let result = CGRect(x: newX, y: rawRect.origin.y, width: newWidth, height: newHeight)
-        print(
+        debugLog(
             "[TopNotchManager] scaledFrame \(label)"
             + " scale=\(override.scale) heightFactor=\(override.heightFactor)"
             + " \(rawRect) → \(result)"

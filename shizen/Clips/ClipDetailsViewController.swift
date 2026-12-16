@@ -1048,7 +1048,7 @@ enum ClipTitleTranslator {
         do {
             let response = try await session.respond(
                 to: Prompt("Title: \(title)"),
-                options: GenerationOptions(sampling: .greedy)
+                options: GenerationOptions(samplingMode: .greedy)
             )
             let english = response.content
                 .trimmingCharacters(in: .whitespacesAndNewlines)

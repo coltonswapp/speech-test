@@ -67,7 +67,7 @@ enum FoundationModelJapaneseTokenizer {
         }
 
         let session = LanguageModelSession(model: model, instructions: instructionsText)
-        let options = GenerationOptions(sampling: .greedy)
+        let options = GenerationOptions(samplingMode: .greedy)
         let response = try await session.respond(
             to: Prompt(trimmed),
             generating: FoundationModelSegmentation.self,

@@ -97,7 +97,7 @@ private enum FoundationModelVocabSenseRanker {
                 to: Prompt(prompt(sentence: sentence, surface: surface, senses: senses)),
                 generating: VocabSenseFitChoice.self,
                 includeSchemaInPrompt: false,
-                options: GenerationOptions(sampling: .greedy)
+                options: GenerationOptions(samplingMode: .greedy)
             )
             guard senses.indices.contains(response.content.index) else { return nil }
             await Cache.shared.store(response.content.index, for: key)

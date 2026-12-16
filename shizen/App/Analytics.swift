@@ -109,7 +109,7 @@ enum Analytics {
         }
         #endif
         let host = value(for: "POSTHOG_HOST")
-        let config = PostHogConfig(apiKey: key, host: host.isEmpty ? PostHogConfig.defaultHost : host)
+        let config = PostHogConfig(projectToken: key, host: host.isEmpty ? PostHogConfig.defaultHost : host)
         config.captureScreenViews = false
         config.captureApplicationLifecycleEvents = true
         config.captureElementInteractions = false

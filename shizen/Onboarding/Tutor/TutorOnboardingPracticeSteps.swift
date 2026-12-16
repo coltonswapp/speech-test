@@ -218,14 +218,14 @@ class TutorPlanStepViewController: TutorStepViewController {
 
         let summary = planSummary
         timeline.after(0.55) { [weak self] in
-            self?.stream(summary, into: card.summaryLabel) { [weak self] in
+            self?.stream(summary, into: card.summaryLabel, completion: { [weak self] in
                 guard let self else { return }
                 self.slideIn(card.dayRows, stagger: 0.08)
                 self.timeline.after(0.6) { [weak self] in
                     card.playShimmer(highlightAlpha: 0.35, duration: 0.6)
                     self?.playAfterPlan(below: card, done: done)
                 }
-            }
+            })
         }
     }
 }

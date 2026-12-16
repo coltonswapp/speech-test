@@ -747,14 +747,14 @@ class ImmersionPlanStepViewController: NaturalPlanStepViewController {
 
         let summary = planSummary
         timeline.after(0.55) { [weak self] in
-            self?.stream(summary, into: card.summaryLabel) { [weak self] in
+            self?.stream(summary, into: card.summaryLabel, completion: { [weak self] in
                 guard let self else { return }
                 card.fillSplitBar()
                 self.slideIn(card.rowViews, stagger: 0.08)
                 self.timeline.after(0.6) { [weak self] in
                     self?.playAfterPlan(below: card, done: done)
                 }
-            }
+            })
         }
     }
 

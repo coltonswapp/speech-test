@@ -269,7 +269,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Secrets.plist is excluded from the synchronized group and copied here so\n# non-Debug builds (TestFlight, App Store) never ship provider API keys.\nSRC=\"${SCRIPT_INPUT_FILE_0}\"\nDST=\"${SCRIPT_OUTPUT_FILE_0}\"\ncp \"$SRC\" \"$DST\"\nif [ \"$CONFIGURATION\" != \"Debug\" ]; then\n  for key in GEMINI_API_KEY OPENAI_API_KEY CONTENT_QA_CLIENT_TOKEN OPENBOT_WEBHOOK_URL OPENBOT_WEBHOOK_SECRET; do\n    /usr/libexec/PlistBuddy -c \"Delete :$key\" \"$DST\" >/dev/null 2>&1 || true\n  done\n  if plutil -convert xml1 -o - \"$DST\" | grep -qE 'AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{20,}|whsec_'; then\n    echo \"error: Secrets.plist still contains a provider API key in a $CONFIGURATION build.\"\n    exit 1\n  fi\nfi\n";
+			shellScript = "# Secrets.plist is excluded from the synchronized group and copied here so\n# non-Debug builds (TestFlight, App Store) ship only the keys the released app needs.\n# Allowlist: anything else is deleted, then the build fails if an unexpected key survives.\nSRC=\"${SCRIPT_INPUT_FILE_0}\"\nDST=\"${SCRIPT_OUTPUT_FILE_0}\"\ncp \"$SRC\" \"$DST\"\nif [ \"$CONFIGURATION\" != \"Debug\" ]; then\n  ALLOWED=\" POSTHOG_API_KEY POSTHOG_HOST REVENUECAT_API_KEY \"\n  KEYS=$(/usr/libexec/PlistBuddy -c \"Print\" \"$DST\" | sed -n 's/^    \\([A-Za-z0-9_]*\\) = .*/\\1/p')\n  for key in $KEYS; do\n    case \"$ALLOWED\" in\n      *\" $key \"*) ;;\n      *) /usr/libexec/PlistBuddy -c \"Delete :$key\" \"$DST\" >/dev/null 2>&1 || true ;;\n    esac\n  done\n  for key in $(/usr/libexec/PlistBuddy -c \"Print\" \"$DST\" | sed -n 's/^    \\([A-Za-z0-9_]*\\) = .*/\\1/p'); do\n    case \"$ALLOWED\" in\n      *\" $key \"*) ;;\n      *) echo \"error: Secrets.plist has unexpected key '$key' in a $CONFIGURATION build; add it to the strip-phase allowlist only if the shipped app truly needs it.\"; exit 1 ;;\n    esac\n  done\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -291,7 +291,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = shizen/Shizen.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = X89M6X46Y8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = shizen/Info.plist;
@@ -328,7 +328,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = shizen/Shizen.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = X89M6X46Y8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = shizen/Info.plist;

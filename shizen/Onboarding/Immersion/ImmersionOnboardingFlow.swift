@@ -2,15 +2,16 @@
 //  ImmersionOnboardingFlow.swift
 //  shizen
 //
-//  Immersion-first onboarding (playground only for now). The pitch is "hear a lot of
-//  real Japanese you can understand", and Shizen does it with two methods, both for everyone:
-//  hand-crafted story lessons and curated real clips. Listen-first v2's teaching beats
-//  (gap slider, unsquash, practice) aren't in this flow; they stay in `ListenFirstOnboardingFlow`.
+//  Immersion-first onboarding. The pitch is "hear a lot of real Japanese you can understand",
+//  and Shizen does it with two methods, both for everyone: hand-crafted story lessons and
+//  curated real clips. The step list below is the original playground variant; the production
+//  gate runs the swipe-up variant (`ImmersionVerticalOnboarding`) in the same host.
 //
 //    Start:       hello (name, level) → why immersion (comprehensible input)
 //    Two methods: story lessons (2 random scenes in the lesson player) → real clips (3 hand-picked
 //                 clips in the clip player), each swiped sideways
 //    Commitment:  daily minutes + plan (the one faux "building your plan" checklist) → promise the minutes
+//                 → daily reminder time (soft ask before the notification prompt)
 //    Hard sell:   team note → paywall → welcome → done
 //
 //  Nothing is persisted; every visit starts at screen 1.
@@ -20,7 +21,7 @@ import UIKit
 
 enum ImmersionOnboardingFlow {
     static func makeSteps(session: ImmersionSession = ImmersionSession()) -> [OnboardingViewController] {
-        let paywall = ListenFirstPaywallStepViewController()
+        let paywall = ImmersionPaywallStepViewController()
         paywall.continuesToNextStep = true
         // Step ids are the analytics `step_name`s; keep them stable once shipped.
         let steps: [OnboardingViewController] = [
@@ -30,6 +31,7 @@ enum ImmersionOnboardingFlow {
             ImmersionClipsStepViewController(session: session).withStepId("clips"),
             ImmersionPlanStepViewController(session: session).withStepId("plan"),
             ImmersionCommitStepViewController(session: session).withStepId("commit"),
+            ImmersionReminderStepViewController(session: session).withStepId("reminder"),
             NaturalTeamNoteHanaStepViewController(session: session).withStepId(NaturalOnboardingFlow.teamNoteStepId),
             paywall.withStepId("paywall"),
             ImmersionWelcomeStepViewController(session: session).withStepId("welcome"),
@@ -39,20 +41,51 @@ enum ImmersionOnboardingFlow {
     }
 }
 
-/// Full-screen modal that owns the coordinator and the floating Hana.
+/// Full-screen modal that owns the coordinator and the floating Hana. As the production gate
+/// (`MainViewController`) it runs the swipe-up flow; the playground also opens the older
+/// immersion flows in it.
 final class ImmersionOnboardingHostController: UINavigationController, AuthenticationDelegate {
+
+    enum Mode {
+        /// Playground: writes nothing and isn't the gate.
+        case preview
+        /// The production gate, from the intro.
+        case fullFlow
+        /// The production gate once this uid's lesson steps are done: just the paywall.
+        case paywallOnly
+    }
 
     private let session = ImmersionSession()
     private let coordinator = OnboardingCoordinator(flow: .immersion)
+    private let mode: Mode
 
-    /// `preview`: the playground; writes nothing and isn't the gate.
-    init(preview: Bool = true) {
+    /// The production gate: the swipe-up flow (`ImmersionVerticalOnboarding`), or its paywall alone.
+    convenience init(gate mode: Mode) {
+        self.init(mode: mode) { session in
+            mode == .paywallOnly
+                ? [ImmersionVerticalOnboarding.makePaywallStep(session: session, continuesToWelcome: false)]
+                : ImmersionVerticalOnboarding.makeSteps(session: session)
+        }
+    }
+
+    /// Playground: the original immersion flow.
+    convenience init() {
+        self.init(mode: .preview) { ImmersionOnboardingFlow.makeSteps(session: $0) }
+    }
+
+    /// Playground: any immersion variant.
+    convenience init(previewSteps: @MainActor (ImmersionSession) -> [OnboardingViewController]) {
+        self.init(mode: .preview, makeSteps: previewSteps)
+    }
+
+    private init(mode: Mode, makeSteps: @MainActor (ImmersionSession) -> [OnboardingViewController]) {
+        self.mode = mode
         super.init(nibName: nil, bundle: nil)
-        if preview {
+        if mode == .preview {
             coordinator.enablePreviewMode()
         }
         coordinator.authenticationDelegate = self
-        coordinator.injectedSteps = ImmersionOnboardingFlow.makeSteps(session: session)
+        coordinator.injectedSteps = makeSteps(session)
         setViewControllers([coordinator.start()], animated: false)
         setNavigationBarHidden(true, animated: false)
         modalPresentationStyle = .fullScreen
@@ -65,6 +98,15 @@ final class ImmersionOnboardingHostController: UINavigationController, Authentic
     override func viewDidLoad() {
         super.viewDidLoad()
         session.hanaStage?.install(in: view)
+        if mode != .preview {
+            NotificationCenter.default.addObserver(self, selector: #selector(checkReturningCustomer),
+                name: ProMembership.didChangeNotification, object: nil)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        checkReturningCustomer()
     }
 
     override func viewDidLayoutSubviews() {
@@ -72,71 +114,20 @@ final class ImmersionOnboardingHostController: UINavigationController, Authentic
         session.hanaStage?.bringToFront()
     }
 
+    /// Access can arrive from outside the flow while the gate is up (a returning subscriber's
+    /// login or restore): let them straight in. Access from this flow's own paywall is left to
+    /// it, so the welcome after it still shows and setup finishes. A lapsed plan on the paywall
+    /// also gets in, to the gated app.
+    @objc private func checkReturningCustomer() {
+        guard mode != .preview, viewIfLoaded?.window != nil, !isBeingPresented,
+              !isBeingDismissed, ProMembership.canEnterApp else { return }
+        if !coordinator.hasReachedPaywall || (coordinator.isOnPaywall && ProMembership.state == .expired) {
+            dismiss(animated: false)
+        }
+    }
+
     func signUpComplete() {
         dismiss(animated: true)
-    }
-}
-
-/// Settings → Playground → Immersion · Real clips: the Method 2 screen on its own, without
-/// the rest of the flow. The level menu reloads it with that level's clips; Next and ✕ close.
-final class ImmersionClipsPlaygroundController: UINavigationController {
-
-    private static let levels: [(title: String, level: TutorLevel)] = [
-        ("N5 · Brand new", .brandNew),
-        ("N4 · Some kanji", .someKanji),
-        ("N3 · Conversational", .conversational),
-    ]
-
-    private var session = ImmersionSession()
-
-    init() {
-        super.init(nibName: nil, bundle: nil)
-        setNavigationBarHidden(true, animated: false)
-        modalPresentationStyle = .fullScreen
-        showStep(level: .brandNew)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        session.hanaStage?.install(in: view)
-    }
-
-    private func showStep(level: TutorLevel) {
-        session.level = level
-        let step = ImmersionClipsStepViewController(session: session)
-        step.showsGridUnderlay = true
-        step.continueHandler = { [weak self] in self?.dismiss(animated: true) }
-        setViewControllers([step], animated: false)
-        step.loadViewIfNeeded()
-
-        let closeButton = OnboardingChrome.makeCircularIconButton(symbolName: "xmark")
-        closeButton.accessibilityLabel = "Close"
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
-
-        let levelButton = UIButton(configuration: .gray())
-        levelButton.configuration?.cornerStyle = .capsule
-        levelButton.configuration?.title = Self.levels.first { $0.level == level }?.title ?? "Level"
-        levelButton.showsMenuAsPrimaryAction = true
-        levelButton.menu = UIMenu(children: Self.levels.map { option in
-            UIAction(title: option.title, state: option.level == level ? .on : .off) { [weak self] _ in
-                self?.showStep(level: option.level)
-            }
-        })
-        levelButton.translatesAutoresizingMaskIntoConstraints = false
-
-        step.view.addSubview(closeButton)
-        step.view.addSubview(levelButton)
-        NSLayoutConstraint.activate([
-            closeButton.topAnchor.constraint(equalTo: step.view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            closeButton.leadingAnchor.constraint(equalTo: step.view.leadingAnchor, constant: 20),
-            levelButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            levelButton.trailingAnchor.constraint(equalTo: step.view.trailingAnchor, constant: -20),
-        ])
     }
 }
 
@@ -148,8 +139,38 @@ final class ImmersionSession: NaturalOnboardingSession {
     private let stage = OnboardingHanaStage()
     override var hanaStage: OnboardingHanaStage? { stage }
 
+    /// Set only by the motivation-led playground variant.
+    var listeningGoal: ImmersionGoal?
+
+    /// Set only by the ImmersionV2 playground: its lessons/clips/plan screens use the bundled train-station story instead of the level's content.
+    var usesStoryDemo = false
+
     /// The clips screen's clips and first player, loaded while the lessons screen is up.
     let clipPreloader = ImmersionClipPreloader()
+
+    /// The story scene the lesson demo played, for the plan's "already started" stop.
+    var heardScene: ImmersionContent.PreviewScene?
+
+    /// The plan's real lessons, once loaded (`startLoadingPathLessons`); nil until then or offline.
+    private(set) var pathLessons: ImmersionContent.PathLessons?
+    private var pathLessonsLevel: Int?
+    private var pathLessonsTask: Task<Void, Never>?
+
+    /// Starts loading the plan's lessons for the current level (once per level; again after a
+    /// failed load). The lessons screen starts it so it's ready by the plan.
+    func startLoadingPathLessons() {
+        let level = jlptLevel
+        guard pathLessonsLevel != level else { return }
+        pathLessonsLevel = level
+        pathLessons = nil
+        pathLessonsTask?.cancel()
+        pathLessonsTask = Task { [weak self] in
+            let lessons = await ImmersionContent.pathLessons(level: level)
+            guard !Task.isCancelled, let self else { return }
+            pathLessons = lessons
+            if lessons == nil { pathLessonsLevel = nil }
+        }
+    }
 
     /// 5 = N5 … 1 = N1, for the clip API.
     var jlptLevel: Int {
@@ -160,11 +181,14 @@ final class ImmersionSession: NaturalOnboardingSession {
         }
     }
 
-    /// The real first lesson for this level, as on listen-first v2's path card.
+    /// The real first lesson for this level (the beginner track, or Kaito & Mika).
     var firstLesson: (title: String, scenes: [String]) {
         switch level {
-        case .brandNew, .kana: return ListenFirstContent.firstLesson(for: .beginner)
-        case .someKanji, .conversational: return ListenFirstContent.firstLesson(for: .kaitoAndMika)
+        case .brandNew, .kana:
+            // Unit A, Lesson 1. PLACEHOLDER scene titles until the real ones are written.
+            return ("🏡 Emi arrives", ["At the door", "Saying hello", "Settling in"])
+        case .someKanji, .conversational:
+            return ("🍵 First Hello", ["Shizuoka tea", "Nine o'clock", "Which mailbox"])
         }
     }
 
@@ -352,6 +376,92 @@ extension ImmersionContent {
             }
         }
         return Array(scenes.prefix(previewSceneCount))
+    }
+
+    /// The swipe-up onboarding's story scene, for every level, by scenario id (`"collection/scene"`).
+    /// Studio: Content → Dialogues → onboarding-sample → caught-in-the-rain.
+    static let pinnedPreviewSceneID: String? = "onboarding-sample/caught-in-the-rain"
+
+    /// The single scene the swipe-up onboarding plays: the pinned scene, else (unpinned, or the
+    /// pin isn't published with audio) the first scene with published audio in the level's
+    /// lessons, in curriculum order. A level with no lessons yet borrows the nearest easier
+    /// level's. Nil when the server can't be reached.
+    static func previewScene(level: Int) async -> PreviewScene? {
+        if let pinned = pinnedPreviewSceneID,
+           let collectionID = pinned.split(separator: "/").first.map(String.init),
+           let collection = await collection(id: collectionID),
+           let scenario = collection.scenarios.first(where: { $0.id == pinned && $0.example.publishedAudioUrl != nil }) {
+            return PreviewScene(
+                lessonTitle: collection.title,
+                scenario: scenario,
+                thumbnailURL: collection.thumbnailURL(for: scenario)
+            )
+        }
+        guard let index = await lessonIndex() else { return nil }
+        let unitLevels = Dictionary(index.units.map { ($0.id, $0.jlptLevel) }, uniquingKeysWith: { first, _ in first })
+        for candidateLevel in min(max(level, 1), 5) ... 5 {
+            let lessons = index.lessons.filter { lesson in
+                lesson.scenarioCount > 0 && lesson.unitId.flatMap { unitLevels[$0] } == candidateLevel
+            }
+            for lesson in lessons {
+                guard let collection = await collection(id: lesson.id),
+                      let scenario = collection.scenarios.first(where: { $0.example.publishedAudioUrl != nil })
+                else { continue }
+                return PreviewScene(
+                    lessonTitle: collection.title,
+                    scenario: scenario,
+                    thumbnailURL: collection.thumbnailURL(for: scenario)
+                )
+            }
+        }
+        return nil
+    }
+
+    /// The plan's real lessons: the first unit with lessons at the level, its first few lessons
+    /// in order, and how many lessons the level has in all.
+    struct PathLessons {
+        struct Lesson {
+            let title: String
+            let thumbnailURL: URL?
+        }
+        let unitTitle: String
+        let firstLessons: [Lesson]
+        let levelLessonCount: Int
+    }
+
+    /// Lessons shown on the plan's stories stop.
+    static let pathLessonPreviewCount = 3
+
+    /// `PathLessons` for `level` (5 = N5 … 1 = N1). A level with no lessons yet borrows the
+    /// nearest easier level's. Nil when the server can't be reached.
+    static func pathLessons(level: Int) async -> PathLessons? {
+        guard let index = await lessonIndex() else { return nil }
+        for candidateLevel in min(max(level, 1), 5) ... 5 {
+            let units = index.units
+                .filter { $0.jlptLevel == candidateLevel }
+                .sorted { $0.orderIndex < $1.orderIndex }
+            let unitIDs = Set(units.map(\.id))
+            let levelLessons = index.lessons.filter { lesson in
+                lesson.scenarioCount > 0 && lesson.unitId.map { unitIDs.contains($0) } == true
+            }
+            for unit in units {
+                let lessons = levelLessons
+                    .filter { $0.unitId == unit.id }
+                    .sorted { $0.orderIndex < $1.orderIndex }
+                guard !lessons.isEmpty else { continue }
+                return PathLessons(
+                    unitTitle: unit.title,
+                    firstLessons: lessons.prefix(pathLessonPreviewCount).map { lesson in
+                        PathLessons.Lesson(
+                            title: lesson.title,
+                            thumbnailURL: (lesson.thumbnailSmallUrl ?? lesson.thumbnailUrl).flatMap(URL.init(string:))
+                        )
+                    },
+                    levelLessonCount: levelLessons.count
+                )
+            }
+        }
+        return nil
     }
 
     private static func lessonIndex() async -> CMSDialogueLessonIndex? {

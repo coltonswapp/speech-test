@@ -6,14 +6,12 @@ final class OnboardingCoordinator: NSObject {
 
     enum Flow: String {
         case original = "onboarding_config"
-        case listenFirst = "onboarding_listen_first"
         case immersion = "onboarding_immersion"
 
         /// The `flow` property on onboarding analytics events.
         var analyticsName: String {
             switch self {
             case .original: return "original"
-            case .listenFirst: return "listen_first"
             case .immersion: return "immersion"
             }
         }
@@ -49,9 +47,6 @@ final class OnboardingCoordinator: NSObject {
     private lazy var steps: [OnboardingViewController] = {
         if let injectedSteps {
             return injectedSteps
-        }
-        if flow == .listenFirst {
-            return ListenFirstOnboardingFlow.makeSteps()
         }
         if let config = OnboardingConfiguration.loadLocal(named: flow.rawValue) {
             return buildStepsFromConfig(config)
@@ -103,6 +98,13 @@ final class OnboardingCoordinator: NSObject {
         } else if isPreviewMode {
             containerViewController.dismiss(animated: true)
         }
+    }
+
+    /// The current step fades the back button and progress bar (1 = shown). Ignored from any
+    /// other step, so one leaving mid-transition can't hide the next one's chrome.
+    func setChromeFade(_ alpha: CGFloat, from viewController: OnboardingViewController) {
+        guard steps.indices.contains(currentStepIndex), steps[currentStepIndex] === viewController else { return }
+        containerViewController.setChromeFade(alpha)
     }
 
     func stepBeatDidChange(_ viewController: OnboardingViewController) {
@@ -159,6 +161,17 @@ final class OnboardingCoordinator: NSObject {
     /// Hook for later branching (role-like answers that mutate the remaining step list).
     func rebuildStepsIfNeeded() {}
 
+    var isOnPaywall: Bool {
+        navigationController.topViewController is ImmersionPaywallStepViewController
+    }
+
+    /// The paywall is showing, or a step after it is (the welcome): access came from this flow's
+    /// own paywall, which moves on and finishes setup by itself.
+    var hasReachedPaywall: Bool {
+        guard steps.indices.contains(currentStepIndex) else { return false }
+        return steps[...currentStepIndex].contains { $0 is ImmersionPaywallStepViewController }
+    }
+
     func finishSetup() {
         if isPreviewMode {
             reportCompletion()
@@ -167,7 +180,7 @@ final class OnboardingCoordinator: NSObject {
         }
 
         // The paywalled flows complete only with access, so the debug skip can't walk past the paywall.
-        guard (flow != .listenFirst && flow != .immersion) || ProMembership.hasAccess else { return }
+        guard flow != .immersion || ProMembership.hasAccess else { return }
 
         OnboardingStore.save(userInfo)
         guard AuthService.shared.hasSignedInUserId else {
@@ -244,7 +257,7 @@ final class OnboardingCoordinator: NSObject {
     @objc private func appDidEnterBackground() {
         guard !isPreviewMode, !didReportCompletion, steps.indices.contains(currentStepIndex) else { return }
         let step = steps[currentStepIndex]
-        if let paywall = step as? ListenFirstPaywallStepViewController {
+        if let paywall = step as? ImmersionPaywallStepViewController {
             paywall.trackAbandoned()
             return
         }
@@ -320,6 +333,7 @@ final class OnboardingCoordinator: NSObject {
             step.hidesOnboardingBackButton || (currentStepIndex == 0 && !isPreviewMode)
         )
         containerViewController.setProgressHidden(step.hidesOnboardingProgress)
+        containerViewController.setChromeFade(step.onboardingChromeFade)
         navigationController.interactivePopGestureRecognizer?.isEnabled = !step.locksOnboardingBack
         navigationController.interactiveContentPopGestureRecognizer?.isEnabled = !step.locksOnboardingBack
     }

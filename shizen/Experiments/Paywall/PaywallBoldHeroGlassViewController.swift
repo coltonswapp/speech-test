@@ -26,11 +26,13 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
     )
 
     private let backdrop: BrandBlobBackdrop?
+    /// No auto-advance; it peeks at the next card once so swiping is the obvious move.
     private let carousel = PaywallFeatureCarouselView()
     private var tiles: [PaywallPlanTile] = []
     private let finePrint = UILabel()
     /// The compact headline's rolling accent word.
     private var accentRotator: PaywallRotatingTokenView?
+    var subtitleOverride: String?
     private let headlineStyle: Headline
     private let showsClose: Bool
 
@@ -83,6 +85,7 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         super.viewDidAppear(animated)
         backdrop?.startDrifting()
         accentRotator?.startRotating()
+        carousel.peekNextCard()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -94,7 +97,7 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         let headline = makeHeadline(offering)
 
         let subhead = UILabel()
-        subhead.text = offering.string("subtitle", default: "Real conversations, real voices: Japanese the way it's actually spoken.")
+        subhead.text = subtitleOverride ?? offering.string("subtitle", default: "Real conversations, real voices: Japanese the way it's actually spoken.")
         subhead.font = .systemFont(ofSize: headlineStyle == .hero ? 20 : 17, weight: .semibold)
         subhead.textColor = .label
         subhead.numberOfLines = 0
@@ -130,7 +133,10 @@ final class PaywallBoldHeroGlassViewController: PaywallBaseViewController {
         installScrollLayout(content: content, footer: footer, horizontalInset: 20, topInset: 64)
         installTopBar(tint: .label, showsClose: showsClose, showsRestore: false)
         // The offering can arrive after viewDidAppear.
-        if isOnScreen { accentRotator?.startRotating() }
+        if isOnScreen {
+            accentRotator?.startRotating()
+            carousel.peekNextCard()
+        }
     }
 
     override func selectedPackageDidChange(animated: Bool) {

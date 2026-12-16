@@ -185,11 +185,14 @@ enum ClipLinkOpener {
     @discardableResult
     static func handleOpenURL(_ url: URL, in window: UIWindow?) -> Bool {
         guard url.scheme?.lowercased() == "shizen", let link = ClipLink(url: url) else { return false }
+        guard let uid = AuthService.shared.userId, ProMembership.canEnterApp else { return true }
         ClipLinkHistory.record(url.absoluteString)
         Task { @MainActor in
             guard let presenter = topViewController(in: window) else { return }
             do {
+                guard AuthService.shared.userId == uid else { return }
                 let screen = try await destination(for: link)
+                guard AuthService.shared.userId == uid, ProMembership.canEnterApp else { return }
                 let nav = UINavigationController(rootViewController: screen)
                 screen.navigationItem.leftBarButtonItem = UIBarButtonItem(
                     systemItem: .close,

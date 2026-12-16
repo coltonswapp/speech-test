@@ -22,6 +22,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         AuthService.shared.start()
         // Listens from launch, so a clip's menu already knows whether it's saved.
         _ = SavedClipStore.shared
+        // Pulls today's study reminder once a scene is done, and tops up the queue on foreground.
+        StudyReminders.startObserving()
         return true
     }
 

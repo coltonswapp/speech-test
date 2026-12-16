@@ -19,7 +19,7 @@ enum NaturalOnboardingFlow {
 }
 
 /// Adds the gist result and the promise to the session's name, level, and pacing answers.
-/// Subclassed by the listen-first v2 session, which persists answers and names tracks differently.
+/// Subclassed by the immersion session (`ImmersionSession`).
 class NaturalOnboardingSession: TutorOnboardingSession {
     /// Whether the first blind listen caught the gist; nil until answered.
     var caughtGist: Bool?

@@ -653,7 +653,8 @@ public final class ScrubbableSentenceView: UIView, UIGestureRecognizerDelegate {
             surface: surface,
             lineFragments: lineFragments,
             in: self,
-            gap: Self.calloutGap
+            gap: Self.calloutGap,
+            onOutsideTap: { [weak self] in self?.dismissCallout(animated: true) }
         ) { [weak self] _ in
             self?.presentDictionaryDetailFromCallout()
         }

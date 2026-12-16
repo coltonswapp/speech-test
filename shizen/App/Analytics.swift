@@ -19,6 +19,8 @@ enum Analytics {
         case onboardingCompleted = "onboarding_completed"
         /// Backgrounded on a step before the paywall; the paywall reports `paywall_dismissed` instead.
         case onboardingAbandoned = "onboarding_abandoned"
+        /// The daily-reminder ask: `granted` is false for "Not now" or a declined system prompt.
+        case studyReminderPermission = "study_reminder_permission"
 
         // Lessons (dialogue, grammar, kana). `lesson_type` tells them apart.
         case lessonStarted = "lesson_started"

@@ -167,13 +167,19 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
     /// The clip on screen. Nil on the end page, and until the first clip is showing.
     private var visit: ClipVisitAnalytics?
     private var didTrackOpened = false
-    var hasClips: Bool { !clips.isEmpty }
     /// Main tab: the viewer moved to another clip.
     var onClipChanged: (() -> Void)?
+    /// The clip on screen started (or resumed) playing.
+    var onCurrentClipPlaying: (() -> Void)?
+    /// The clip on screen is playing, not still loading or buffering.
+    var isCurrentClipPlaying: Bool { pages[currentIndex]?.isPlaybackPlaying == true }
     /// Off for a feed reached from Explore, a search, or a tag's list: no search button,
     /// no Explore on the end page, and Clip Details tags don't link. To explore again
     /// the learner goes back to the root. Set before the feed loads.
     var allowsExploring = true
+    /// Clip Details still links to a channel's and tags' lists although `allowsExploring`
+    /// is off (the saved list). Set before the feed loads.
+    var linksFromDetails = false
     /// Line breakdowns open as sheets (`ClipPlayerViewController.presentsBreakdownAsSheet`).
     /// Set before the feed loads.
     var presentsBreakdownAsSheet = false
@@ -357,7 +363,11 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
 
     /// Upgraded while the feed was capped: drop the upsell and carry on with the held clips.
     @objc private func membershipDidChange() {
-        guard ProGate.isUnlocked, endPage is ProUpsellPage else { return }
+        guard !isLocked else {
+            lockAfterCurrentClip()
+            return
+        }
+        guard endPage is ProUpsellPage else { return }
         endPage?.removeFromSuperview()
         endPage = nil
         coordinator?.replaceInnerScrollViews(innerScrollViews())
@@ -369,6 +379,21 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
         } else {
             append(held)
         }
+    }
+
+    /// Pro lapsed with clips already admitted: the clip on screen stays, the ones after it go
+    /// back to `heldClips`, and the upsell comes next instead of after the whole batch.
+    private func lockAfterCurrentClip() {
+        guard !(endPage is ProUpsellPage), clips.indices.contains(currentIndex) else { return }
+        let cut = currentIndex + 1
+        heldClips = Array(clips[cut...]) + heldClips
+        clips.removeSubrange(cut...)
+        placeholders = placeholders.filter { $0.key < cut }
+        // A "that's everything" end page, if the source had run dry.
+        endPage?.removeFromSuperview()
+        endPage = nil
+        syncPages()
+        installUpsellPage()
     }
 
     /// Keeps a clip or two ahead of the viewer.
@@ -480,10 +505,15 @@ final class ClipFeedViewController: UIViewController, UIScrollViewDelegate {
             let page = ClipPlayerViewController(clipID: clip.clipID, preview: clip)
             page.isInFeed = true
             page.allowsExploring = allowsExploring
+            page.linksFromDetails = linksFromDetails
             page.presentsBreakdownAsSheet = presentsBreakdownAsSheet
             page.analyticsSource = analyticsSource
             page.onFeedPan = { [weak self] pan in
                 self?.handleFeedPan(pan)
+            }
+            page.onPlaybackPlaying = { [weak self, weak page] in
+                guard let self, let page, self.pages[self.currentIndex] === page else { return }
+                self.onCurrentClipPlaying?()
             }
             addChild(page)
             pagerScrollView.addSubview(page.view)

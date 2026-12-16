@@ -139,6 +139,8 @@ final class WordDictionaryDetailView: UIView {
     private var glossBonusAction: GlossBonusAction?
     /// Line, English, and lesson label revealed by the Context button.
     private var activeWordContext: StoredWordContext?
+    /// Link behind the "Featured in" row, when the saved word has one.
+    private var activeSourceLink: String?
     private var lastDictionaryGloss: String?
     /// Kana lookup was untrustworthy; definitions stay hidden until a headword validates.
     private var awaitingContextualHeadword = false
@@ -201,6 +203,14 @@ final class WordDictionaryDetailView: UIView {
         }
     }
 
+    /// When false, the save-to-flashcards button never shows (e.g. inside the gesture coach).
+    var showsSaveButton = true {
+        didSet {
+            guard showsSaveButton != oldValue else { return }
+            refreshSaveButton()
+        }
+    }
+
     /// When false, the COMPOUNDS section is never built or shown (e.g. inline in the scrub experiment).
     var showsCompounds = true {
         didSet {
@@ -259,6 +269,7 @@ final class WordDictionaryDetailView: UIView {
 
     func configure(
         surface: String,
+        tokenReading: String? = nil,
         sentence: String? = nil,
         glossFraming: ContextualGlossFraming? = nil,
         showsCommonUses: Bool = true,
@@ -314,7 +325,7 @@ final class WordDictionaryDetailView: UIView {
         }
 
         isHidden = false
-        let lookup = JMDictStore.shared.lookup(forSurface: surface, inSentence: sentence)
+        let lookup = JMDictStore.shared.lookup(forSurface: surface, inSentence: sentence, tokenReading: tokenReading)
         // ここ: 此処 (the kana pick) before 個々.
         let entries = lookup.rankedEntries
         // Senses and the flashcard line come from the picked entry only, never from 個々.
@@ -361,7 +372,8 @@ final class WordDictionaryDetailView: UIView {
                 for: displayHeadword,
                 font: wordFont,
                 textColor: .label,
-                inSentence: sentenceForReading
+                inSentence: sentenceForReading,
+                tokenReading: displayHeadword == surface ? tokenReading : nil
             ),
             maxLines: 3
         )
@@ -380,6 +392,9 @@ final class WordDictionaryDetailView: UIView {
             )
             romaji = HiraganaRomaji.romanize(readingForRomaji.isEmpty ? lemmaKana : readingForRomaji)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let tokenReading {
+            readingForRomaji = tokenReading
+            romaji = HiraganaRomaji.romanize(tokenReading)
         } else {
             readingForRomaji = JMDictStore.shared.kanaReadingForDisplay(
                 surface: surface,
@@ -735,7 +750,8 @@ final class WordDictionaryDetailView: UIView {
             JapaneseFuriganaBuilder.attributedString(
                 joining: pieces,
                 font: wordFont,
-                textColor: .label
+                textColor: .label,
+                inSentence: lastConfiguredSentence
             ),
             maxLines: 3
         )
@@ -746,11 +762,21 @@ final class WordDictionaryDetailView: UIView {
     /// reads as `itte mitai omise`, not `ittemitaiomise`.
     private func applySpanRomaji(for pieces: [String]) {
         let romaji = pieces.compactMap { piece -> String? in
-            let value = JMDictStore.shared.romajiForDisplay(surface: piece, matching: nil)
+            let value = JMDictStore.shared.romajiForDisplay(
+                surface: piece,
+                matching: nil,
+                inSentence: lastConfiguredSentence
+            )
             return value.isEmpty ? nil : value
         }.joined(separator: " ")
         let kana = pieces
-            .map { JMDictStore.shared.kanaReadingForDisplay(surface: $0, matching: nil) }
+            .map {
+                JMDictStore.shared.kanaReadingForDisplay(
+                    surface: $0,
+                    matching: nil,
+                    inSentence: lastConfiguredSentence
+                )
+            }
             .joined()
         setReadingLine(kana: kana, romaji: romaji, headword: pieces.joined())
     }
@@ -1654,13 +1680,26 @@ final class WordDictionaryDetailView: UIView {
         contextualLineEnglishRow.isHidden = english.isEmpty
         contextualLineEnglishLabel.text = english.isEmpty ? nil : english
         let source = context.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        contextualLineSourceRow.isHidden = source.isEmpty
-        contextualSourceLabel.attributedText = source.isEmpty ? nil : Self.featuredInText(source)
-        contextualLineColumn.isHidden = !hasLine && english.isEmpty && source.isEmpty
+        // With a link the row is a button; a clip saved before its title loaded still gets one.
+        let link = context.link.flatMap { URL(string: $0) == nil ? nil : $0 }
+        activeSourceLink = link
+        let showsSource = !source.isEmpty || link != nil
+        contextualLineSourceRow.isHidden = !showsSource
+        contextualSourceLabel.attributedText = showsSource
+            ? Self.featuredInText(source.isEmpty ? "this clip" : source, isLink: link != nil)
+            : nil
+        contextualSourceLabel.isUserInteractionEnabled = link != nil
+        contextualSourceLabel.accessibilityTraits = link != nil ? .link : .staticText
+        contextualLineColumn.isHidden = !hasLine && english.isEmpty && !showsSource
+    }
+
+    @objc private func sourceLinkTapped() {
+        guard let link = activeSourceLink, let presenter = nearestViewController() else { return }
+        VocabularySourceResolver.open(link, from: presenter)
     }
 
     /// "Featured in N3 • Lesson • Scene", with the lesson path a step stronger than the lead-in.
-    private static func featuredInText(_ source: String) -> NSAttributedString {
+    private static func featuredInText(_ source: String, isLink: Bool = false) -> NSAttributedString {
         let font = UIFont.preferredFont(forTextStyle: .caption1)
         let text = NSMutableAttributedString(
             string: "Featured in ",
@@ -1670,9 +1709,19 @@ final class WordDictionaryDetailView: UIView {
             string: source,
             attributes: [
                 .font: UIFont.systemFont(ofSize: font.pointSize, weight: .medium),
-                .foregroundColor: UIColor.secondaryLabel,
+                .foregroundColor: isLink ? UIColor.link : UIColor.secondaryLabel,
             ]
         ))
+        if isLink {
+            // A small arrow marks it as something that opens.
+            let arrow = NSTextAttachment()
+            arrow.image = UIImage(
+                systemName: "arrow.up.right",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: font.pointSize * 0.8, weight: .semibold)
+            )?.withTintColor(.link, renderingMode: .alwaysOriginal)
+            text.append(NSAttributedString(string: " "))
+            text.append(NSAttributedString(attachment: arrow))
+        }
         return text
     }
 
@@ -2158,6 +2207,7 @@ final class WordDictionaryDetailView: UIView {
         contextualSourceLabel.textColor = .tertiaryLabel
         contextualSourceLabel.textAlignment = .natural
         contextualSourceLabel.numberOfLines = 0
+        contextualSourceLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(sourceLinkTapped)))
 
         contextualGrammarLabel.font = .preferredFont(forTextStyle: .subheadline)
         contextualGrammarLabel.textColor = .secondaryLabel
@@ -2661,9 +2711,10 @@ final class WordDictionaryDetailView: UIView {
         Self.lastFlashcardFolderID = folderID
         FlashcardIslandFlight.shared.launch(
             from: card,
-            title: "Created flashcard",
-            word: option.headword,
+            title: "Created Flashcard",
             tuning: FlashcardIslandFlight.Tuning(),
+            // The card's slot stays empty while it flies; the composer folds away after.
+            restoresSource: false,
             onFlightStart: { [weak self] in
                 guard let self else {
                     // The sheet went away during the lift; still keep the card.
@@ -2673,16 +2724,18 @@ final class WordDictionaryDetailView: UIView {
                     SavedVocabularyStore.shared.save(saved, toFolderID: folderID)
                     return
                 }
-                // Nothing in the sheet moves until the card has left: the flight carries
-                // a snapshot, so the composer folds away behind it.
+                self.saveDraft(item, toFolderID: folderID)
+            },
+            completion: { [weak self] in
+                // The card has landed: only now does the sheet's content close up.
+                guard let self else { return }
                 self.isFlashcardComposerOpen = false
-                UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
+                UIView.animate(withDuration: 0.4, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
                     self.flashcardComposer.isHidden = true
                     self.flashcardComposer.alpha = 0
                     self.contentStack.layoutIfNeeded()
                     self.superview?.layoutIfNeeded()
                 }
-                self.saveDraft(item, toFolderID: folderID)
             }
         )
     }
@@ -2707,8 +2760,18 @@ final class WordDictionaryDetailView: UIView {
         var item = draft
         item.id = UUID().uuidString
         item.createdAt = Date()
+        let fromLesson = item.sourceTitle != nil
+        // Link back to the clip the word was saved from, when the screen behind this sheet has one.
+        if item.sourceLink == nil, let source = VocabularySourceResolver.source(from: nearestViewController()) {
+            item.sourceLink = source.link
+            if item.sourceTitle == nil { item.sourceTitle = source.title }
+        }
         SavedVocabularyStore.shared.save(item, toFolderID: folderID)
-        Analytics.track(.flashcardAdded, ["kind": item.kind.rawValue, "from_lesson": item.sourceTitle != nil])
+        Analytics.track(.flashcardAdded, [
+            "kind": item.kind.rawValue,
+            "from_lesson": fromLesson,
+            "has_source_link": item.sourceLink != nil,
+        ])
         refreshSaveButton(showConfirmation: true)
     }
 
@@ -2759,7 +2822,7 @@ final class WordDictionaryDetailView: UIView {
         isShowingSaveConfirmation = false
         resetSaveButtonVisuals()
         saveVocabularyButton.isUserInteractionEnabled = !isAwaitingSpanGloss
-        saveVocabularyButton.isHidden = surface.isEmpty || isSaved
+        saveVocabularyButton.isHidden = !showsSaveButton || surface.isEmpty || isSaved
         saveVocabularyGlyphView.alpha = isAwaitingSpanGloss ? 0.35 : 1
         Self.applyGlyph(
             saveVocabularyGlyphView,
@@ -2785,7 +2848,7 @@ final class WordDictionaryDetailView: UIView {
         saveButtonHideTask?.cancel()
         isShowingSaveConfirmation = true
         resetSaveButtonVisuals()
-        saveVocabularyButton.isHidden = false
+        saveVocabularyButton.isHidden = !showsSaveButton
         saveVocabularyButton.isUserInteractionEnabled = false
         Self.applyGlyph(
             saveVocabularyGlyphView,

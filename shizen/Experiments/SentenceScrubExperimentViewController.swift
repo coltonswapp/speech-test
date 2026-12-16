@@ -25,7 +25,11 @@ struct DialogueLineAudioReference {
     var tokenSync: DialogueTokenSync? = nil
 }
 
-final class SentenceScrubExperimentViewController: UIViewController {
+final class SentenceScrubExperimentViewController: UIViewController, VocabularySourceProviding {
+
+    /// Where this line came from, set by the screen that opened the breakdown (a clip line).
+    /// Words saved from here keep it as their link back.
+    var vocabularySource: VocabularySource?
 
     /// Short labels for the menu; sentences exercise different particles, questions, and kanji density.
     private static let exampleSentences: [(title: String, text: String)] = [
@@ -181,6 +185,8 @@ final class SentenceScrubExperimentViewController: UIViewController {
     private let selectionStartDivider = SentenceScrubExperimentViewController.makeHairlineDivider()
     /// Fills the space under the divider until a word is picked.
     private let selectionEmptyStateView = SentenceScrubEmptyStateView()
+    /// Pending one-time "hold and drag" tip; cancelled when the screen goes away.
+    private var multiSelectTipWork: DispatchWorkItem?
 
     private static func makeHairlineDivider() -> UIView {
         let v = UIView()
@@ -331,7 +337,7 @@ final class SentenceScrubExperimentViewController: UIViewController {
 
     /// Track, unit, and scene from the lesson that pushed this scrub.
     private func vocabularySourceTitle() -> String? {
-        lessonQAHost?.vocabularySourceTitle()
+        lessonQAHost?.vocabularySourceTitle() ?? vocabularySource?.title
     }
 
     private func refreshOptionsMenu() {
@@ -566,6 +572,11 @@ final class SentenceScrubExperimentViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshOptionsMenu()
+        // One visit per open; coming back from a pushed screen doesn't count.
+        if isMovingToParent || isBeingPresented || navigationController?.isBeingPresented == true,
+           FeatureTips.isEligible(in: self) {
+            trackScreenVisit(FeatureTips.sentenceScrubScreen)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -574,10 +585,14 @@ final class SentenceScrubExperimentViewController: UIViewController {
         // warm-up shouldn't delay the first frame of the push transition. When
         // curated English was provided this is a no-op.
         beginEnglishTranslationIfNeeded()
+        scheduleMultiSelectTip()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        multiSelectTipWork?.cancel()
+        multiSelectTipWork = nil
+        TipManager.shared.dismissAllActiveTips()
         if isMovingFromParent || isBeingDismissed {
             stopSentencePlayback()
             translationTask?.cancel()
@@ -1289,6 +1304,32 @@ private struct SentenceBreakdownVisit {
             "opened_repeat_after_me": openedRepeatAfterMe,
             "seconds": Int(Date().timeIntervalSince(openedAt).rounded()),
         ]
+    }
+}
+
+extension SentenceScrubExperimentViewController {
+    /// One-time tip on the sentence: hold a word and drag to select a phrase.
+    /// Waits until the learner's third sentence scrub open (see `FeatureTips`).
+    /// Waits for tokens (a phrase needs two or more) and retries briefly while they load.
+    fileprivate func scheduleMultiSelectTip(attempt: Int = 0) {
+        FeatureTips.registerRules()
+        guard TipManager.shared.shouldShowTip(FeatureTips.holdToMultiSelect) else { return }
+        multiSelectTipWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.view.window != nil, self.presentedViewController == nil else { return }
+            guard self.scrubbableSentenceView.tokenCount > 1 else {
+                if attempt < 4 { self.scheduleMultiSelectTip(attempt: attempt + 1) }
+                return
+            }
+            TipManager.shared.showTipOnce(
+                FeatureTips.holdToMultiSelect,
+                sourceView: self.scrubbableSentenceView,
+                in: self,
+                arrowEdge: .bottom
+            )
+        }
+        multiSelectTipWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.7 : 0.6), execute: work)
     }
 }
 

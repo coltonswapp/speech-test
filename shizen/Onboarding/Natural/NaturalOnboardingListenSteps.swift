@@ -309,6 +309,12 @@ class NaturalPlanStepViewController: TutorPlanStepViewController {
     // MARK: Listening-flow hooks
 
     var statUnit: String { "scenes heard" }
+    var listeningMessages: [TutorChatView.Message] { statReactions.map { .tutorJapanese($0) } }
+
+    func listeningChart(minutes: Int) -> (view: UIView, play: () -> Void) {
+        let stat = NaturalListeningStatView(minutesPerDay: minutes, unit: statUnit, footnote: statFootnote)
+        return (stat, { [timeline] in stat.play(on: timeline) })
+    }
     var statFootnote: String? { nil }
     var statReactions: [TutorLine] {
         [
@@ -370,18 +376,18 @@ class NaturalPlanStepViewController: TutorPlanStepViewController {
         ])
         scrollUnderHeader(chat, scrollView: chat.scrollContainer)
 
-        let stat = NaturalListeningStatView(minutesPerDay: minutes, unit: statUnit, footnote: statFootnote)
+        let stat = listeningChart(minutes: minutes)
         timeline.after(0.2) { [weak self] in
             guard let self else { return }
-            chat.appendCustom(stat)
+            chat.appendCustom(stat.view)
             self.timeline.after(0.35) { [weak self] in
-                guard let self else { return }
-                stat.play(on: self.timeline)
+                guard self != nil else { return }
+                stat.play()
                 HapticsHelper.lightHaptic()
             }
         }
         timeline.after(2.1) { [weak self] in
-            chat.play(self?.statReactions.map { .tutorJapanese($0) } ?? []) { [weak self] in
+            chat.play(self?.listeningMessages ?? []) { [weak self] in
                 self?.continueOnCTA("Build my path") { [weak self] in
                     UIView.animate(withDuration: AnimationDefaults.standardDuration, animations: {
                         chat.alpha = 0
@@ -649,6 +655,9 @@ class NaturalCommitStepViewController: NaturalStepViewController {
 
     // MARK: Copy hooks
 
+    var holdsToCommit: Bool { false }
+    /// The header before the promise is made.
+    var commitHeader: (title: String, subtitle: String) { ("One more thing.", "Hana has a condition.") }
     /// What the slider promises, shown above it.
     var promiseCaption: String { "I'll finish Lesson 1, start to end." }
     /// Hana's ask, before the slider comes in.
@@ -659,6 +668,9 @@ class NaturalCommitStepViewController: NaturalStepViewController {
             TutorLine("最初のレッスン、最後までやるって約束できる？", "Can you promise to finish your first lesson?"),
         ]
     }
+    /// The ask as chat messages. By default every line is Japanese with English under it;
+    /// a flow can mix in English-only bubbles for pace.
+    var askMessages: [TutorChatView.Message] { askLines.map { .tutorJapanese($0) } }
     /// Header subtitle once the promise is made.
     var dealSubtitle: String { "Lesson 1, start to end." }
     /// Hana's answer once the promise is made.
@@ -668,25 +680,37 @@ class NaturalCommitStepViewController: NaturalStepViewController {
             TutorLine("じゃあ、さっそく始めよう！", "Then let's get started!"),
         ]
     }
+    /// The answer as chat messages; Japanese with English under it by default, like `askMessages`.
+    var dealMessages: [TutorChatView.Message] { dealLines.map { .tutorJapanese($0) } }
 
-    private var chat: TutorChatView?
+    private(set) var chat: TutorChatView?
     private let sliderGroup = UIView()
     private var slider: OnboardingDetentSliderView?
     private let captionLabel = UILabel()
     private var hasCommitted = false
-    /// Listen-first v2: Hana sits above the slider and watches the knob, instead of beside her lines.
-    private var hana: MascotView?
+    /// With the mascot (immersion flows): Hana sits above the slider and watches the knob, instead of beside her lines.
+    private(set) var hana: MascotView?
     private var isWatchingSlider = false
 
     private static let hanaSize: CGFloat = 104
     /// Glancing up at the chat while she talks.
     private static let hanaTalking = MascotExpression([.lookY: -0.7, .lookX: -0.15])
+    /// Eyes open and on the learner. Her resting face once the promise is made: the happy preset
+    /// draws closed arcs, so a held smile hides every blink and glance.
+    private static let hanaAtYou = MascotExpression([.lookY: 0.05])
+    private var isHanaTyping = false
+    /// The promise's spin and sparks get to finish before her lines move her eyes.
+    private var isHanaCelebrating = false
+    private var hanaIdleTask: Task<Void, Never>?
 
     override func buildStage() {
-        setupOnboarding(title: "One more thing.", subtitle: "Hana has a condition.")
+        setupOnboarding(title: commitHeader.title, subtitle: commitHeader.subtitle)
         hasCommitted = false
         isWatchingSlider = false
 
+        stopHanaIdle()
+        isHanaTyping = false
+        isHanaCelebrating = false
         hana?.removeFromSuperview()
         hana = nil
         let chat: TutorChatView
@@ -698,7 +722,9 @@ class NaturalCommitStepViewController: NaturalStepViewController {
             hana.set(Self.hanaTalking, animated: false)
             self.hana = hana
             chat.onTypingChanged = { [weak self] typing in
-                guard let self, !self.isWatchingSlider, !self.hasCommitted else { return }
+                guard let self else { return }
+                self.isHanaTyping = typing
+                guard !self.isWatchingSlider, !self.isHanaCelebrating else { return }
                 self.hana?.set(typing ? MascotPreset.thinking.expression : Self.hanaTalking)
             }
         } else {
@@ -709,7 +735,8 @@ class NaturalCommitStepViewController: NaturalStepViewController {
         let slider = OnboardingDetentSliderView(detentCount: 2)
         slider.showsTicks = false
         slider.rampsHaptics = true
-        slider.trackTitle = "Slide to promise"
+        slider.trackTitle = holdsToCommit ? "Hold to commit" : "Slide to promise"
+        if holdsToCommit { slider.enableHoldToCommit() }
         slider.onRelease = { [weak self] index in
             guard index == 1 else { return }
             self?.commit()
@@ -787,7 +814,7 @@ class NaturalCommitStepViewController: NaturalStepViewController {
                 hana.transform = .identity
             }
         }
-        let ask = askLines.map { TutorChatView.Message.tutorJapanese($0) }
+        let ask = askMessages
         timeline.after(0.35) { [weak self] in
             self?.chat?.play(ask) { [weak self] in
                 guard let self else { return }
@@ -808,8 +835,13 @@ class NaturalCommitStepViewController: NaturalStepViewController {
         slider.lock()
         HapticsHelper.successHaptic()
         if let hana {
+            isHanaCelebrating = true
             hana.play(.excited)
-            timeline.after(1.6) { hana.set(MascotPreset.happy.expression) }
+            timeline.after(1.6) { [weak self] in
+                self?.isHanaCelebrating = false
+                hana.set(Self.hanaAtYou)
+                self?.startHanaIdle()
+            }
         }
         if let point = slider.knobCenterInWindow() {
             OnboardingCelebration.burst(.large, from: slider, at: slider.convert(point, from: nil))
@@ -820,13 +852,96 @@ class NaturalCommitStepViewController: NaturalStepViewController {
         transitionHeader(title: "It's a deal.", subtitle: dealSubtitle)
         // The first three messages slide away, then Hana answers from a clean slate.
         // (Readings checked: 約束ね parses as 約+束ね, so these lines avoid it.)
-        let deal = dealLines.map { TutorChatView.Message.tutorJapanese($0) }
+        let deal = dealMessages
         timeline.after(0.5) { [weak self] in
             self?.chat?.clear { [weak self] in
                 self?.chat?.play(deal) { [weak self] in
-                    self?.revealCTA("Let's go")
+                    self?.dealDidFinish()
                 }
             }
+        }
+    }
+
+    /// Hana has answered the promise. Subclasses can keep the screen going instead of moving on.
+    func dealDidFinish() {
+        revealCTA("Let's go")
+    }
+
+    // MARK: Hana, between lines
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Back from a later step: pick her idling back up.
+        if hasCommitted { startHanaIdle() }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopHanaIdle()
+    }
+
+    /// Hana reacts to an answer: a spin and sparks for good news, a curious tilt otherwise,
+    /// then eyes back on the learner. Keeps her idling.
+    func hanaReact(cheering: Bool) {
+        guard let hana else { return }
+        if cheering {
+            isHanaCelebrating = true
+            hana.play(.excited)
+            timeline.after(1.4) { [weak self] in
+                self?.isHanaCelebrating = false
+                if self?.isHanaTyping == false { hana.set(Self.hanaAtYou) }
+            }
+        } else {
+            hana.set(MascotExpression([.tilt: -0.16, .lookY: 0.05]))
+        }
+        startHanaIdle()
+    }
+
+    /// Every few seconds while she's on screen and not talking: a glance at the learner, back at
+    /// her lines, at the button, to the side, a head tilt, a blink, now and then a wink. On its
+    /// own task, not the step's timeline, so tap-to-skip can't race through it.
+    private func startHanaIdle() {
+        guard hana != nil else { return }
+        hanaIdleTask?.cancel()
+        hanaIdleTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Double.random(in: 2.2...4.0)))
+                guard !Task.isCancelled, let self else { return }
+                self.hanaIdleBeat()
+            }
+        }
+    }
+
+    private func stopHanaIdle() {
+        hanaIdleTask?.cancel()
+        hanaIdleTask = nil
+    }
+
+    private func hanaIdleBeat() {
+        guard let hana, hana.alpha > 0.5, !isHanaTyping, !isHanaCelebrating, !isWatchingSlider,
+              presentedViewController == nil else { return }
+        switch Int.random(in: 0..<10) {
+        case 0...2:
+            // At you, a touch off-center so it isn't a stare.
+            hana.set(MascotExpression([.lookX: CGFloat.random(in: -0.2...0.2), .lookY: 0.05]))
+        case 3...4:
+            hana.set(Self.hanaTalking)
+        case 5:
+            if let cta = ctaButton, cta.alpha > 0.5, cta.isUserInteractionEnabled {
+                hana.look(at: hana.convert(CGPoint(x: cta.bounds.midX, y: cta.bounds.midY), from: cta))
+            } else {
+                hana.blink()
+            }
+        case 6:
+            var tilted = hana.expression
+            tilted[.tilt] = Bool.random() ? 0.14 : -0.14
+            hana.set(tilted)
+        case 7:
+            hana.blink()
+        case 8:
+            hana.set(MascotExpression([.lookX: Bool.random() ? 0.65 : -0.65, .lookY: -0.1]))
+        default:
+            hana.wink(Bool.random() ? .left : .right)
         }
     }
 

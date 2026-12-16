@@ -181,6 +181,11 @@ final class ClipListViewController: UITableViewController {
             onSelectClip(clip)
             return
         }
+        guard FreeClipAllowance.canPlay(clip.clipID) else {
+            ProGate.presentPaywall(from: self, placement: .clip)
+            return
+        }
+        FreeClipAllowance.grant(clip.clipID)
         let player = ClipPlayerViewController(clipID: clip.clipID, preview: clip)
         player.analyticsSource = ClipAnalytics.list
         navigationController?.pushViewController(player, animated: true)

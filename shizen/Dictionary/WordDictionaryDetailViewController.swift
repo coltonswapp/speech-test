@@ -8,8 +8,14 @@
 import InteractionKit
 import UIKit
 
-final class WordDictionaryDetailViewController: UIViewController {
+final class WordDictionaryDetailViewController: UIViewController, VocabularySourceProviding {
 
+    /// Where the looked-up word came from (a clip line), fixed when the sheet opens. A word
+    /// saved here keeps it as its link back. UIKit reports the outermost screen as this
+    /// sheet's presenter, so the source can't be found again from here later.
+    var vocabularySource: VocabularySource?
+
+    private let tokenReading: String?
     private let surface: String
     private let sentence: String?
     private let glossFraming: ContextualGlossFraming
@@ -48,8 +54,10 @@ final class WordDictionaryDetailViewController: UIViewController {
         lineEnglish: String? = nil,
         allowsCommonUses: Bool = true,
         keepsTappedFormAsHeadword: Bool = false,
+        tokenReading: String? = nil,
         ranksSenses: Bool = false
     ) {
+        self.tokenReading = tokenReading
         self.surface = surface
         self.ranksSenses = ranksSenses
         self.allowsCommonUses = allowsCommonUses
@@ -171,6 +179,7 @@ final class WordDictionaryDetailViewController: UIViewController {
 
         detailView.configure(
             surface: surface,
+            tokenReading: tokenReading,
             sentence: sentence,
             glossFraming: glossFraming,
             storedContext: storedContext,
@@ -282,9 +291,11 @@ enum WordDictionaryDetailSheetPresenter {
         lineEnglish: String? = nil,
         fullSheet: Bool = false,
         keepsTappedFormAsHeadword: Bool = false,
+        tokenReading: String? = nil,
         ranksSenses: Bool = false,
         floating: FloatingSheetStyle? = nil,
         analyticsSource: String? = nil,
+        vocabularySource: VocabularySource? = nil,
         onDismiss: (() -> Void)? = nil,
         from viewController: UIViewController,
         animated: Bool = true
@@ -306,9 +317,11 @@ enum WordDictionaryDetailSheetPresenter {
             sourceTitle: sourceTitle,
             lineEnglish: lineEnglish,
             keepsTappedFormAsHeadword: keepsTappedFormAsHeadword,
+            tokenReading: tokenReading,
             ranksSenses: ranksSenses
         )
         sheet.onDismiss = onDismiss
+        sheet.vocabularySource = vocabularySource ?? VocabularySourceResolver.source(from: viewController)
         // iPad: a narrow, undimmed sheet pinned to a bottom corner (`presentFloatingSheet`).
         if let floating, viewController.traitCollection.horizontalSizeClass == .regular {
             viewController.presentFloatingSheet(sheet, style: floating, animated: animated)
@@ -367,6 +380,7 @@ enum WordDictionaryDetailSheetPresenter {
             lineEnglish: lineEnglish,
             allowsCommonUses: allowsCommonUses
         )
+        detail.vocabularySource = VocabularySourceResolver.source(from: viewController)
         if let nav = viewController.navigationController {
             nav.pushViewController(detail, animated: animated)
         } else {

@@ -56,6 +56,8 @@ final class YouTubeClipPlayerView: UIView {
     /// Reloads made on our own since playback last started; capped at one so a video
     /// that can't play doesn't reload forever (the clip menu's Reload Video still works).
     private var autoReloads = 0
+    /// Playing (or about to) when the app went to the background: plays again on return.
+    private var resumeOnForeground = false
 
     private let webView: WKWebView
     /// Video thumbnail over the embed until the player is ready, so loading shows
@@ -99,6 +101,12 @@ final class YouTubeClipPlayerView: UIView {
             self,
             selector: #selector(willEnterForeground),
             name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(didEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
             object: nil
         )
         backgroundColor = .black
@@ -197,6 +205,7 @@ final class YouTubeClipPlayerView: UIView {
     }
 
     func play() {
+        resumeOnForeground = false
         guard isReady else {
             playWhenReady = true
             return
@@ -210,6 +219,9 @@ final class YouTubeClipPlayerView: UIView {
 
     func pause() {
         playWhenReady = false
+        resumeOnForeground = false
+        // A reload in flight would otherwise start playing once it's ready.
+        pendingResume?.play = false
         cancelPlayWatchdog()
         webView.evaluateJavaScript("player && player.pauseVideo();")
     }
@@ -257,16 +269,32 @@ final class YouTubeClipPlayerView: UIView {
         playWatchdog = nil
     }
 
-    /// Back from the background: if the page no longer answers, reload it now (paused,
-    /// at the same spot) so the next play works.
+    /// Leaving the app stops the video; it shouldn't keep playing (or start, from a
+    /// pending autoplay or reload) behind the home screen or lock screen.
+    @objc private func didEnterBackground() {
+        let wasPlaying = isPlaying || playWhenReady || pendingResume?.play == true
+        pause()
+        resumeOnForeground = wasPlaying
+    }
+
+    /// Back from the background: if the page no longer answers, reload it now at the same
+    /// spot so the next play works. Plays again only if it was playing when the app left
+    /// and is still on screen.
     @objc private func willEnterForeground() {
-        guard isReady else { return }
+        let resume = resumeOnForeground && window != nil
+        resumeOnForeground = false
+        guard isReady else {
+            if resume { play() }
+            return
+        }
         webView.evaluateJavaScript("player && player.getPlayerState ? player.getPlayerState() : -9") { [weak self] result, error in
             guard let self else { return }
             let state = result as? Int
             if error != nil || state == nil || state == -9 {
                 self.autoReloads = 0
-                self.reloadInPlace(play: false)
+                self.reloadInPlace(play: resume)
+            } else if resume {
+                self.play()
             }
         }
     }
@@ -393,7 +421,9 @@ extension YouTubeClipPlayerView: WKNavigationDelegate {
     /// blank player that ignores every call. Reload in place, playing only if it was.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         autoReloads = 0
-        reloadInPlace(play: isPlaying || playWhenReady)
+        // In the background, never start playing; `willEnterForeground` resumes if it should.
+        let inBackground = UIApplication.shared.applicationState == .background
+        reloadInPlace(play: !inBackground && (isPlaying || playWhenReady))
     }
 }
 

@@ -211,6 +211,20 @@ enum ConjugationForm {
         let detail: String
     }
 
+    /// For a stem like 入れ, try the ordinary verb 入れる before the potential
+    /// of 入る. The a-row also covers causatives like 入らせる. These are only
+    /// candidates — reading(surface:...) must reconstruct the full inflection.
+    static func voiceLemmaCandidates(_ surface: String) -> [String] {
+        guard let lastKanji = surface.lastIndex(where: { $0.unicodeScalars.first?.properties.isIdeographic == true })
+        else { return [] }
+        let stem = surface[...lastKanji]
+        let suffix = surface[stem.endIndex...]
+        guard let next = suffix.first, suffix.count > 1,
+              let ending = godanRows.first(where: { $0.value.e == String(next) || $0.value.a == String(next) })?.key
+        else { return [] }
+        return [String(stem) + String(next) + "る", String(stem) + String(ending)]
+    }
+
     private static let godanRows: [Character: (a: String, i: String, e: String, o: String, te: String, ta: String)] = [
         "う": ("わ", "い", "え", "お", "って", "った"),
         "く": ("か", "き", "け", "こ", "いて", "いた"),

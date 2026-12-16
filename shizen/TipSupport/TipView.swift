@@ -6,14 +6,14 @@ import UIKit
 /// Use `init(tip:inline:)` for a full-width strip without an arrow (e.g. inside a sheet).
 ///
 /// Customization points:
-///   - `accentColor`        – tint of the icon (default: .systemYellow)
+///   - `accentColor`        – tint of the icon (default: .systemBlue)
 ///   - `backgroundColor`    – container fill (default: .secondarySystemBackground)
 ///   - `cornerRadius`       – container corner radius (default: 12)
 final class TipView: UIView {
 
     // MARK: - Configuration
 
-    var accentColor: UIColor = .systemYellow {
+    var accentColor: UIColor = .systemBlue {
         didSet { iconImageView.tintColor = accentColor }
     }
 
@@ -54,7 +54,7 @@ final class TipView: UIView {
     private let iconImageView: UIImageView = {
         let iv = UIImageView()
         iv.contentMode = .scaleAspectFit
-        iv.tintColor = .systemYellow
+        iv.tintColor = .systemBlue
         iv.translatesAutoresizingMaskIntoConstraints = false
         return iv
     }()

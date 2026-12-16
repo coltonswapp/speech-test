@@ -19,12 +19,12 @@ final class FlashcardIslandFlight {
         /// island's cutout and disappears behind the hardware instead of fading.
         var endScale: CGFloat = 0.09
         /// Spin over the flight, in degrees.
-        var spinDegrees: CGFloat = 27
+        var spinDegrees: CGFloat = 53
         /// Per-flight randomness for arc swing and spin, 0...1. Each flight scales both by
         /// 1 ± jitter and flips each sign on a coin toss. 0 plays the exact values above.
-        var jitter: CGFloat = 0.3
+        var jitter: CGFloat = 0.82
         /// Lift-and-grow before the flight.
-        var anticipation: TimeInterval = 0.15
+        var anticipation: TimeInterval = 0.07
         var toastHold: TimeInterval = 1.6
         /// Draws the island rect in red, to check the pill lines up with the hardware.
         var showsIslandOutline = false
@@ -53,6 +53,12 @@ final class FlashcardIslandFlight {
 
     private init() {}
 
+    private typealias Shadow = (opacity: Float, radius: CGFloat, offset: CGSize)
+    /// Matches `FlashcardPreviewCardView`, so the swap to the flying copy is invisible.
+    private static let restingShadow: Shadow = (0.12, 16, CGSize(width: 0, height: 6))
+    /// Deeper and lower once the card lifts off.
+    private static let liftedShadow: Shadow = (0.3, 22, CGSize(width: 0, height: 14))
+
     /// The island (or notch) in screen coordinates. Falls back to a top-centre pill.
     static func islandFrame(in window: UIWindow?) -> CGRect {
         let frame = TopNotchManager.shared.adjustedExclusionFrame
@@ -66,8 +72,8 @@ final class FlashcardIslandFlight {
     func launch(
         from sourceView: UIView,
         title: String,
-        word: String,
         tuning baseTuning: Tuning,
+        restoresSource: Bool = true,
         onFlightStart: (() -> Void)? = nil,
         completion: (() -> Void)? = nil
     ) {
@@ -94,34 +100,50 @@ final class FlashcardIslandFlight {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { outline.removeFromSuperview() }
         }
 
-        snapshot.frame = startFrame
+        // The carrier holds the shadow; the snapshot inside it is clipped to the card's
+        // corners. Clipping the carrier itself would cut the shadow off.
+        let carrier = UIView(frame: startFrame)
+        carrier.layer.shadowColor = UIColor.black.cgColor
+        carrier.layer.shadowOpacity = Self.restingShadow.opacity
+        carrier.layer.shadowRadius = Self.restingShadow.radius
+        carrier.layer.shadowOffset = Self.restingShadow.offset
+        carrier.layer.shadowPath = UIBezierPath(
+            roundedRect: carrier.bounds,
+            cornerRadius: FlashcardPreviewCardView.cornerRadius
+        ).cgPath
+        snapshot.frame = carrier.bounds
         snapshot.layer.cornerRadius = FlashcardPreviewCardView.cornerRadius
         snapshot.layer.cornerCurve = .continuous
         snapshot.clipsToBounds = true
-        root.addSubview(snapshot)
+        carrier.addSubview(snapshot)
+        root.addSubview(carrier)
 
         // The real card hides while its double flies, then comes back.
         sourceView.alpha = 0
 
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
 
-        // 1. Anticipation: lift and grow a touch.
+        // 1. Anticipation: lift and grow a touch, and deepen the shadow as the card leaves
+        // the surface. That shadow stays for the whole flight.
+        Self.animateShadow(of: carrier.layer, to: Self.liftedShadow, duration: tuning.anticipation)
         UIView.animate(withDuration: tuning.anticipation, delay: 0, options: .curveEaseOut, animations: {
-            snapshot.transform = CGAffineTransform(scaleX: 1.04, y: 1.04).translatedBy(x: 0, y: 6)
+            carrier.transform = CGAffineTransform(scaleX: 1.04, y: 1.04).translatedBy(x: 0, y: 6)
         }, completion: { _ in
             // Callers hold their own UI changes until here, so nothing moves under the card
             // while it lifts.
             onFlightStart?()
-            self.fly(snapshot, from: startFrame, to: island, tuning: tuning) {
-                snapshot.removeFromSuperview()
-                self.arrive(title: title, word: word, tuning: tuning) {
+            self.fly(carrier, snapshot: snapshot, from: startFrame, to: island, tuning: tuning) {
+                carrier.removeFromSuperview()
+                self.arrive(title: title, tuning: tuning) {
                     self.finishOne()
                     completion?()
                 }
             }
         })
 
-        // Bring the real card back once the double is clear of it.
+        // Bring the real card back once the double is clear of it. Callers that remove the
+        // card's container instead leave its slot empty and restore it themselves.
+        guard restoresSource else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + tuning.anticipation + tuning.duration * 0.6) {
             sourceView.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
             UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0.3) {
@@ -133,6 +155,26 @@ final class FlashcardIslandFlight {
 
     // MARK: - Flight
 
+    private static func animateShadow(of layer: CALayer, to shadow: Shadow, duration: TimeInterval) {
+        let opacity = CABasicAnimation(keyPath: "shadowOpacity")
+        opacity.fromValue = layer.shadowOpacity
+        let radius = CABasicAnimation(keyPath: "shadowRadius")
+        radius.fromValue = layer.shadowRadius
+        let offset = CABasicAnimation(keyPath: "shadowOffset")
+        offset.fromValue = layer.shadowOffset
+        let group = CAAnimationGroup()
+        group.animations = [opacity, radius, offset]
+        group.duration = duration
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        // Model values first, so the lifted shadow stays once the animation ends.
+        layer.shadowOpacity = shadow.opacity
+        layer.shadowRadius = shadow.radius
+        layer.shadowOffset = shadow.offset
+        if duration > 0 {
+            layer.add(group, forKey: "shadowLift")
+        }
+    }
+
     /// Largest scale at which `size` fits inside the island, with a little margin.
     private static func scaleFitting(_ size: CGSize, inside island: CGSize) -> CGFloat {
         guard size.width > 0, size.height > 0 else { return 1 }
@@ -140,7 +182,8 @@ final class FlashcardIslandFlight {
     }
 
     private func fly(
-        _ snapshot: UIView,
+        _ carrier: UIView,
+        snapshot: UIView,
         from startFrame: CGRect,
         to island: CGRect,
         tuning: Tuning,
@@ -169,32 +212,45 @@ final class FlashcardIslandFlight {
         rotation.fromValue = 0
         rotation.toValue = tuning.spinDegrees * .pi / 180
 
+        // Ease in: the island "pulls" the card.
+        let timing = CAMediaTimingFunction(controlPoints: 0.55, 0, 0.75, 0.3)
+        let endRadius = startFrame.height / 2
+        let bounds = CGRect(origin: .zero, size: startFrame.size)
+
+        // The card rounds into a pill; its shadow follows the same outline.
         let corner = CABasicAnimation(keyPath: "cornerRadius")
         corner.fromValue = FlashcardPreviewCardView.cornerRadius
-        corner.toValue = startFrame.height / 2
+        corner.toValue = endRadius
+        corner.duration = tuning.duration
+        corner.timingFunction = timing
+        corner.fillMode = .forwards
+        corner.isRemovedOnCompletion = false
+
+        let shadowPath = CABasicAnimation(keyPath: "shadowPath")
+        shadowPath.fromValue = UIBezierPath(roundedRect: bounds, cornerRadius: FlashcardPreviewCardView.cornerRadius).cgPath
+        shadowPath.toValue = UIBezierPath(roundedRect: bounds, cornerRadius: endRadius).cgPath
 
         let group = CAAnimationGroup()
-        group.animations = [position, scale, rotation, corner]
+        group.animations = [position, scale, rotation, shadowPath]
         group.duration = tuning.duration
-        // Ease in: the island "pulls" the card.
-        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.55, 0, 0.75, 0.3)
+        group.timingFunction = timing
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
 
         CATransaction.begin()
         CATransaction.setCompletionBlock(completion)
-        snapshot.layer.add(group, forKey: "flight")
+        carrier.layer.add(group, forKey: "flight")
+        snapshot.layer.add(corner, forKey: "corner")
         CATransaction.commit()
     }
 
     // MARK: - Arrival
 
-    /// The app's existing glass toast, from the top edge under the island.
-    private func arrive(title: String, word: String, tuning: Tuning, completion: @escaping () -> Void) {
+    /// The app's existing glass toast, one line, from the top edge under the island.
+    private func arrive(title: String, tuning: Tuning, completion: @escaping () -> Void) {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         ToastManager.shared.showToast(
             text: title,
-            subtitle: word,
             edge: .top,
             visibleDuration: tuning.toastHold
         )

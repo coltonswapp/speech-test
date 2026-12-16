@@ -56,10 +56,9 @@ final class UserProfileStore {
             return
         }
 
+        guard !LearnerFirestore.isPausedForAccountDeletion else { return }
         let ref = Firestore.firestore().collection("users").document(uid)
-        // The buffer is saved before the completion flag. Wait for the flag so the
-        // one-time create records onboardingCompleted as true.
-        guard OnboardingStore.isCompletedForCurrentUser, let answers = OnboardingStore.loadAnswers() else {
+        guard let answers = OnboardingStore.pendingProfile(for: uid) else {
             await readIfPresent(ref)
             return
         }
@@ -67,8 +66,9 @@ final class UserProfileStore {
         let payload = profilePayload(from: answers)
         do {
             let created = try await createIfMissing(ref: ref, payload: payload)
+            guard AuthService.shared.userId == uid, !LearnerFirestore.isPausedForAccountDeletion else { return }
             if created {
-                OnboardingStore.clearAnswers()
+                OnboardingStore.clearPendingProfile(for: uid)
                 await readIfPresent(ref)
                 return
             }
@@ -111,17 +111,19 @@ final class UserProfileStore {
 
     private func adoptExisting(_ ref: DocumentReference) async throws {
         let snapshot = try await ref.getDocument()
+        guard AuthService.shared.userId == ref.documentID, !LearnerFirestore.isPausedForAccountDeletion else { return }
         guard snapshot.exists else {
             throw UserProfileStoreError.missingProfile
         }
         profile = try snapshot.data(as: UserProfile.self)
-        OnboardingStore.clearAnswers()
+        OnboardingStore.clearPendingProfile(for: ref.documentID)
     }
 
     private func readIfPresent(_ ref: DocumentReference) async {
         do {
             let snapshot = try await ref.getDocument()
-            guard snapshot.exists else { return }
+            guard snapshot.exists, AuthService.shared.userId == ref.documentID,
+                  !LearnerFirestore.isPausedForAccountDeletion else { return }
             profile = try snapshot.data(as: UserProfile.self)
         } catch {
             logger.error("Profile read failed: \(error.localizedDescription, privacy: .public)")
@@ -134,7 +136,7 @@ final class UserProfileStore {
             "createdAt": FieldValue.serverTimestamp(),
             "updatedAt": FieldValue.serverTimestamp(),
             "timezone": TimeZone.current.identifier,
-            "onboardingCompleted": OnboardingStore.hasCompletedOnboarding,
+            "onboardingCompleted": true,
             "level": answers.sliderLevel ?? NSNull(),
             "dailyGoal": answers.dailyGoal ?? NSNull(),
             "survey": answers.surveyResponses,

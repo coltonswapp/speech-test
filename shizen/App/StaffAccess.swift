@@ -17,9 +17,13 @@ enum StaffAccess {
             isStaff = false
             return
         }
+        isStaff = false
         user.getIDTokenResult(forcingRefresh: forcingRefresh) { result, _ in
             let staff = (result?.claims["staff"] as? Bool) == true
-            DispatchQueue.main.async { isStaff = staff }
+            DispatchQueue.main.async {
+                guard Auth.auth().currentUser === user else { return }
+                isStaff = staff
+            }
         }
     }
 

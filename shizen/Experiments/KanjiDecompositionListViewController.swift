@@ -4,7 +4,8 @@
 //
 //  Word picker for the kanji decomposition card experiment: a UICollectionView list,
 //  seeded from JMDict 2- and 3-kanji compounds, refined by search. Tapping a row
-//  pushes the slideshow. The nav-bar menu chooses the full breakdown or the 3-slide cut.
+//  pushes the slideshow. The nav-bar menu chooses the full breakdown or the 3-slide cut;
+//  the numbered-list button pastes a word list for batch export (Save & Next).
 //
 
 import UIKit
@@ -42,7 +43,54 @@ final class KanjiDecompositionListViewController: UIViewController {
             menu: formatMenu()
         )
         button.accessibilityLabel = "Slideshow format"
-        navigationItem.rightBarButtonItem = button
+        let batchButton = UIBarButtonItem(
+            image: UIImage(systemName: "list.number"),
+            primaryAction: UIAction { [weak self] _ in self?.presentBatchInput() }
+        )
+        batchButton.accessibilityLabel = "Batch words"
+        navigationItem.rightBarButtonItems = [button, batchButton]
+    }
+
+    // MARK: - Batch
+
+    private func presentBatchInput() {
+        let input = KanjiDecompositionBatchInputViewController { [weak self] resolution in
+            self?.startBatch(resolution)
+        }
+        let nav = UINavigationController(rootViewController: input)
+        present(nav, animated: true)
+    }
+
+    private func startBatch(_ resolution: KanjiDecompositionBatch.Resolution) {
+        let begin = { [weak self] in
+            guard let self, !resolution.items.isEmpty else { return }
+            let batch = KanjiDecompositionBatch(items: resolution.items, index: 0)
+            self.navigationController?.pushViewController(
+                KanjiDecompositionPagerViewController(batch: batch),
+                animated: true
+            )
+        }
+        guard !resolution.failures.isEmpty else {
+            begin()
+            return
+        }
+        let skipped = resolution.failures
+            .map { "\($0.input) — \($0.reason)" }
+            .joined(separator: "\n")
+        let alert = UIAlertController(
+            title: resolution.items.isEmpty
+                ? "No usable words"
+                : "Skipping \(resolution.failures.count) of \(resolution.failures.count + resolution.items.count)",
+            message: skipped,
+            preferredStyle: .alert
+        )
+        if resolution.items.isEmpty {
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+        } else {
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Start \(resolution.items.count) words", style: .default) { _ in begin() })
+        }
+        present(alert, animated: true)
     }
 
     private func formatMenu() -> UIMenu {

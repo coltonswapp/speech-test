@@ -189,6 +189,12 @@ final class FlashcardPreviewCardView: UIView {
         layer.shadowOpacity = 0.12
         layer.shadowRadius = 16
         layer.shadowOffset = CGSize(width: 0, height: 6)
+        // Slight outline, so the card reads as an object even on a same-colour background.
+        layer.borderWidth = 1
+        applyBorderColor()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: FlashcardPreviewCardView, _) in
+            card.applyBorderColor()
+        }
 
         readingLabel.font = .systemFont(ofSize: 13, weight: .medium)
         readingLabel.textColor = .secondaryLabel
@@ -260,6 +266,10 @@ final class FlashcardPreviewCardView: UIView {
         } else {
             contextLabel.isHidden = true
         }
+    }
+
+    private func applyBorderColor() {
+        layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
     }
 
     override func layoutSubviews() {
@@ -412,6 +422,9 @@ final class FlashcardComposerView: UIView {
         self.sentence = sentence
         tappedSurface = surface
         self.options = options
+        // A flight may have left the card hidden.
+        cardView.alpha = 1
+        cardView.transform = .identity
         // Default to the dictionary form: that is what the save stored before the picker.
         selectedIndex = options.firstIndex(where: { $0.kind == .dictionary }) ?? 0
         rebuildOptionButtons()

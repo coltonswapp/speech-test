@@ -298,6 +298,8 @@ class DialogueExperimentViewController: UIViewController {
     private(set) var didStartPlaybackThisAttempt = false
     /// Host is notified after a full listen so the pager can unlock the quiz.
     var onPlaybackFinished: (() -> Void)?
+    /// Host hook for play / pause / finish flips (e.g. one-time tips on first pause).
+    var onPlaybackPhaseChanged: ((DialoguePlaybackPhase) -> Void)?
     /// Scene grammar for the Role Play completion recap. Set by the lesson pager.
     var rolePlayRecapSource: RolePlayRecapSource?
     /// When set, Play turns into a Quiz button once the dialogue finishes.
@@ -398,6 +400,7 @@ class DialogueExperimentViewController: UIViewController {
             }
             if playbackPhase != oldValue {
                 dialoguePlaybackPhaseDidChange()
+                onPlaybackPhaseChanged?(playbackPhase)
             }
         }
     }
@@ -458,6 +461,10 @@ class DialogueExperimentViewController: UIViewController {
 
     /// Transport bar reparented onto the pager host so slide animations are not clipped by page bounds.
     var nestedPagingTransportBarView: UIView { transportBarContainer }
+    /// The bar's leading controls (overflow, restart), for hosts that lay out beside them.
+    var nestedPagingLeadingControlsView: UIView { leftTransportControlsStack }
+    /// The bar's elapsed time, for hosts that cover the middle of the bar.
+    var nestedPagingElapsedView: UIView { elapsedLabel }
 
     init(
         pointTitle: String,
@@ -2262,7 +2269,8 @@ class DialogueExperimentViewController: UIViewController {
             surface: surface,
             lineFragments: fragments,
             in: label,
-            gap: 6
+            gap: 6,
+            onOutsideTap: { [weak self] in self?.dismissClipStyleCallout(animated: true) }
         ) { [weak self] surface in
             guard let self else { return }
             self.dismissClipStyleCallout(animated: true)
@@ -3615,12 +3623,19 @@ class DialogueExperimentViewController: UIViewController {
     }
 
     private func applyScrollContentInsets() {
-        let transportInset = max(transportBarContainer.bounds.height, 0) + Self.scrollBottomContentInsetExtra
+        let transportHeight = max(transportBarContainer.bounds.height, 0)
         let topInset = dialogueScrollTopContentInset()
-        let insets = UIEdgeInsets(top: topInset, left: 0, bottom: transportInset, right: 0)
+        let insets = UIEdgeInsets(
+            top: topInset, left: 0,
+            bottom: transportHeight + Self.scrollBottomContentInsetExtra, right: 0
+        )
         guard scrollView.contentInset != insets else { return }
         scrollView.contentInset = insets
-        scrollView.verticalScrollIndicatorInsets = insets
+        // The extra bottom padding is content breathing room only; the indicator
+        // should run down to the transport bar, not stop 100 pt above it.
+        scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(
+            top: topInset, left: 0, bottom: transportHeight, right: 0
+        )
     }
 
     // MARK: - Actions
@@ -4852,6 +4867,10 @@ extension DialogueExperimentViewController {
 
     var dialogueLineRows: [UIView] { lineRows }
     var dialogueBubbleSwipeContainers: [DialogueBubbleSwipeRevealContainer] { bubbleSwipeContainers }
+    /// Anchor for the lesson's one-time Listen tip.
+    var dialoguePlayButtonTipAnchor: UIView { playPauseButton }
+    /// Transport bar (hosted in the pager's view); tips keep clear of it.
+    var dialogueTransportBarView: UIView { transportBarContainer }
 
     func dialogueWireBubbleSwipeContentPopDeferral() {
         wireBubbleSwipeContentPopDeferral()

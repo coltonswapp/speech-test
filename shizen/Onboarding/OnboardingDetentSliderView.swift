@@ -185,6 +185,64 @@ final class OnboardingDetentSliderView: UIVisualEffectView {
         }
     }
 
+    // The promise variant drives the same knob and Hana's gaze with a sustained press.
+    private var holdTask: Task<Void, Never>?
+    private var usesHold = false
+
+    func enableHoldToCommit() {
+        usesHold = true
+        knobContainer.isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityLabel = "Commit to my daily listening goal"
+        accessibilityTraits = .button
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0
+        addGestureRecognizer(hold)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard usesHold, selectedIndex == 0 else { return super.accessibilityActivate() }
+        holdTask?.cancel()
+        setSelectedIndex(1, animated: false)
+        onRelease?(1)
+        return true
+    }
+
+    @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        guard selectedIndex == 0 else { return }
+        switch gesture.state {
+        case .began:
+            lastRampTickOffset = travelRange.lowerBound
+            holdTask = Task { [weak self] in
+                let start = CACurrentMediaTime()
+                while !Task.isCancelled {
+                    guard let self, window != nil else { return }
+                    let fraction = min(1, (CACurrentMediaTime() - start) / 1.15)
+                    let range = travelRange
+                    offset = range.lowerBound + (range.upperBound - range.lowerBound) * CGFloat(fraction)
+                    knobLeadingConstraint.constant = offset
+                    layoutIfNeeded()
+                    updateTrackTitleFade()
+                    onKnobMoved?()
+                    playRampTickIfDue()
+                    if fraction >= 1 {
+                        selectedIndex = 1
+                        onRelease?(1)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
+        case .changed where bounds.contains(gesture.location(in: self)):
+            break
+        default:
+            guard holdTask != nil else { return }
+            holdTask?.cancel()
+            holdTask = nil
+            setSelectedIndex(0, animated: true)
+        }
+    }
+
     /// Stops the knob from moving, e.g. once a commitment slide has landed.
     func lock() {
         knobContainer.isUserInteractionEnabled = false

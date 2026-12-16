@@ -11,13 +11,16 @@ import Foundation
 import RevenueCat
 
 enum PaywallProviders {
-    /// RevenueCat when it's configured, otherwise the mock (no API key, or a Test Store key in Release).
     static func live() -> PaywallProviding {
-        SubscriptionService.isConfigured ? RevenueCatPaywallProvider() : MockPaywallProvider()
+        #if DEBUG
+        if !SubscriptionService.isConfigured { return MockPaywallProvider() }
+        #endif
+        return RevenueCatPaywallProvider()
     }
 }
 
 enum RevenueCatPaywallError: LocalizedError {
+    case accountUnavailable
     case noOffering
     case packageUnavailable
     case paymentPending
@@ -25,6 +28,8 @@ enum RevenueCatPaywallError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .accountUnavailable:
+            return "Couldn’t verify your subscription account. Please try again."
         case .noOffering:
             return "No plans are available right now. Please try again later."
         case .packageUnavailable:
@@ -40,9 +45,11 @@ enum RevenueCatPaywallError: LocalizedError {
 final class RevenueCatPaywallProvider: PaywallProviding {
     /// RevenueCat packages behind the last fetched offering, by package identifier.
     private var packages: [String: Package] = [:]
+    private var offeringUserID: String?
     private var rcOffering: Offering?
 
     func fetchOffering(placement: String?) async throws -> PaywallOffering {
+        let uid = try await SubscriptionService.requireCustomer()
         let offerings = try await Purchases.shared.offerings()
         guard let offering = placement.flatMap({ offerings.currentOffering(forPlacement: $0) }) ?? offerings.current else {
             throw RevenueCatPaywallError.noOffering
@@ -52,8 +59,7 @@ final class RevenueCatPaywallProvider: PaywallProviding {
         let mapped: [(Package, PaywallPackage)] = offering.availablePackages.compactMap { package in
             guard let period = Self.period(of: package) else { return nil }
             let product = package.storeProduct
-            // Unknown eligibility still shows the trial; Apple's purchase sheet states the real terms.
-            let isEligible = eligibility[package]?.status != .ineligible
+            let isEligible = eligibility[package]?.status == .eligible
             let trialDays = isEligible ? Self.freeTrialDays(product.introductoryDiscount) : nil
             return (package, PaywallPackage(
                 identifier: package.identifier,
@@ -66,6 +72,8 @@ final class RevenueCatPaywallProvider: PaywallProviding {
         }
         guard !mapped.isEmpty else { throw RevenueCatPaywallError.noOffering }
 
+        guard SubscriptionService.matches(uid) else { throw RevenueCatPaywallError.accountUnavailable }
+        offeringUserID = uid
         rcOffering = offering
         packages = Dictionary(mapped.map { ($0.0.identifier, $0.0) }, uniquingKeysWith: { first, _ in first })
         return PaywallOffering(
@@ -82,19 +90,21 @@ final class RevenueCatPaywallProvider: PaywallProviding {
     }
 
     func purchase(_ package: PaywallPackage) async throws -> Bool {
-        guard let rcPackage = packages[package.identifier] else {
+        let uid = try await SubscriptionService.requireCustomer()
+        guard offeringUserID == uid, let rcPackage = packages[package.identifier],
+              rcPackage.storeProduct.productIdentifier == package.productIdentifier else {
             throw RevenueCatPaywallError.packageUnavailable
         }
-        SubscriptionService.willPurchase(package)
         do {
-            let result = try await Purchases.shared.purchase(package: rcPackage)
-            guard !result.userCancelled else { return false }
-            SubscriptionService.apply(result.customerInfo)
-            guard result.customerInfo.entitlements[SubscriptionService.entitlementID]?.isActive == true else {
-                // The product isn't attached to `shizen_pro` in the RevenueCat dashboard.
-                throw RevenueCatPaywallError.entitlementMissing
+            return try await SubscriptionService.withStoreIdentity(for: uid, package: package) {
+                let result = try await Purchases.shared.purchase(package: rcPackage)
+                guard !result.userCancelled else { return false }
+                guard try SubscriptionService.accept(result.customerInfo, for: uid) else {
+                    // The product isn't attached to `shizen_pro` in the RevenueCat dashboard.
+                    throw RevenueCatPaywallError.entitlementMissing
+                }
+                return true
             }
-            return true
         } catch ErrorCode.purchaseCancelledError {
             return false
         } catch ErrorCode.paymentPendingError {
@@ -103,9 +113,11 @@ final class RevenueCatPaywallProvider: PaywallProviding {
     }
 
     func restorePurchases() async throws -> Bool {
-        let info = try await Purchases.shared.restorePurchases()
-        SubscriptionService.apply(info)
-        return info.entitlements[SubscriptionService.entitlementID]?.isActive == true
+        let uid = try await SubscriptionService.requireCustomer()
+        return try await SubscriptionService.withStoreIdentity(for: uid) {
+            let info = try await Purchases.shared.restorePurchases()
+            return try SubscriptionService.accept(info, for: uid)
+        }
     }
 
     // MARK: Mapping

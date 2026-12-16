@@ -141,7 +141,7 @@ final class JMDictStore {
         lookup(forSurface: surface).entries
     }
 
-    func lookup(forSurface surface: String, inSentence sentence: String? = nil) -> JMDictLookupResult {
+    func lookup(forSurface surface: String, inSentence sentence: String? = nil, tokenReading: String? = nil) -> JMDictLookupResult {
         let trimmed = surface.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return JMDictLookupResult(surface: trimmed, entries: [])
@@ -156,12 +156,35 @@ final class JMDictStore {
         let preferIkuOverOkonau = Self.surfacePrefersIkuOverOkonau(trimmed, in: sentence)
         // Furigana expansion reads JMdict — do it before this queue's read so lemma
         // alignment cannot re-enter GRDB (Database methods are not reentrant).
-        let surfaceKana = JapaneseTokenizer.hiraganaReading(for: trimmed)
+        let surfaceKana = tokenReading ?? JapaneseTokenizer.hiraganaReading(for: trimmed)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         var result: [JMDictEntry] = []
         var matchKind: JMDictLookupResult.MatchKind = .none
         do {
             try dbQueue.read { db in
+                if let tokenReading {
+                    // A written headword can also be a different verb's potential.
+                    // Require agreement in both spelling and pronunciation.
+                    let exact = try Self.expressionMatch(in: db, expression: trimmed)
+                        .filter { $0.displayReading == tokenReading }
+                    if !exact.isEmpty {
+                        result = exact
+                        matchKind = .exact
+                        return
+                    }
+                    for lemma in ConjugationForm.voiceLemmaCandidates(trimmed) where lemma != trimmed {
+                        let matches = try Self.expressionMatch(in: db, expression: lemma).filter { entry in
+                            ConjugationForm.reading(
+                                surface: trimmed, lemma: lemma, lemmaReading: entry.displayReading, tags: entry.tags
+                            ) == tokenReading
+                        }
+                        if !matches.isEmpty {
+                            result = matches
+                            matchKind = .lemmaGuess
+                            return
+                        }
+                    }
+                }
                 if treatAsRenyoStem || Self.looksInflectedForLemmaGuess(trimmed),
                    let rows = try bestLemmaGuessExactMatch(
                     in: db,
@@ -750,7 +773,12 @@ final class JMDictStore {
             }
         }
 
-        guard let top = bestScoreByReading.max(by: { $0.value < $1.value }) else { return mecabReading }
+        // All callers fetch in score DESC, id ASC order. Keep that order for
+        // ties instead of picking from a randomly ordered dictionary.
+        let ranked = rows.map { $0.displayReading.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let winner = ranked.first(where: { !$0.isEmpty }), let score = bestScoreByReading[winner]
+        else { return mecabReading }
+        let top = (key: winner, value: score)
 
         // Homographs (何色 なにいろ vs なんしょく): never keep a MeCab hybrid that is
         // not a dictionary reading, and do not keep a valid-but-wrong MeCab reading
@@ -761,25 +789,19 @@ final class JMDictStore {
             // (段取り). After a particle or kana (盾と弓も取ります) MeCab's unvoiced reading is right.
             if bestScoreByReading[mecabReading] != nil,
                !hasKanjiBefore(expression, in: sentence, at: range),
-               let voiced = bestScoreByReading.keys.first(where: { Self.isRendakuVariant($0, of: mecabReading) }),
-               top.key == voiced {
+               Self.isRendakuVariant(top.key, of: mecabReading) {
                 return mecabReading
             }
-            let remainder = sentenceRemainder(after: expression, in: sentence, at: range)
-            if let quantityReading = quantitySenseReading(
-                glossariesByReading: glossariesByReading,
-                remainder: remainder,
-                scores: bestScoreByReading
-            ) {
-                return quantityReading
-            }
-            // 何色: both readings score 0. Prefer the non-"how many" sense
-            // (なにいろ) unless the sentence is a quantity question.
-            if let qualityReading = qualitySenseReading(
-                glossariesByReading: glossariesByReading,
-                scores: bestScoreByReading
-            ) {
-                return qualityReading
+            // Only interrogatives such as 何色 need a quantity vs quality
+            // decision. Applying the quality rule to every homograph used to
+            // reroll tied readings (取り → とり or どり) on every launch.
+            let quantity = glossariesByReading.filter { glossesContainHowMany($0.value) }
+            if !quantity.isEmpty {
+                let remainder = sentenceRemainder(after: expression, in: sentence, at: range)
+                let wantsQuantity = sentenceHintsQuantityReading(remainder)
+                if let match = ranked.first(where: { !$0.isEmpty && (quantity[$0] != nil) == wantsQuantity }) {
+                    return match
+                }
             }
             return top.key
         }
@@ -801,7 +823,7 @@ final class JMDictStore {
         guard voiced != plain, voiced.count == plain.count else { return false }
         let stripped = String(voiced.decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.value != 0x3099 })
         let plainStripped = String(plain.decomposedStringWithCanonicalMapping.unicodeScalars.filter { $0.value != 0x3099 })
-        return stripped == plainStripped && voiced.dropFirst() == plain.dropFirst()
+        return stripped != voiced && plainStripped == plain && stripped == plain && voiced.dropFirst() == plain.dropFirst()
     }
 
     /// Whether the character right before `expression` in the sentence is a kanji.
@@ -852,28 +874,6 @@ final class JMDictStore {
 
     private static func glossesContainHowMany(_ glosses: [String]) -> Bool {
         glosses.contains { $0.localizedCaseInsensitiveContains("how many") }
-    }
-
-    private static func quantitySenseReading(
-        glossariesByReading: [String: [String]],
-        remainder: String,
-        scores: [String: Int]
-    ) -> String? {
-        guard sentenceHintsQuantityReading(remainder) else { return nil }
-        let quantityReadings = glossariesByReading.compactMap { reading, glosses -> String? in
-            glossesContainHowMany(glosses) ? reading : nil
-        }
-        return quantityReadings.max(by: { (scores[$0] ?? Int.min) < (scores[$1] ?? Int.min) })
-    }
-
-    private static func qualitySenseReading(
-        glossariesByReading: [String: [String]],
-        scores: [String: Int]
-    ) -> String? {
-        let quality = glossariesByReading.compactMap { reading, glosses -> String? in
-            glossesContainHowMany(glosses) ? nil : reading
-        }
-        return quality.max(by: { (scores[$0] ?? Int.min) < (scores[$1] ?? Int.min) })
     }
 
     private static func jmdictSQLiteURL() -> URL? {
@@ -2139,47 +2139,132 @@ final class JMDictStore {
     /// Input is matched against all indexed columns; romaji input (e.g. "taberu") hits the
     /// pre-computed romaji column automatically.
     ///
-    /// Exact headword, reading, or romaji matches come first. Everything else stays in
-    /// score order. Score is a sum of JMdict priority tags, so a common compound such as
-    /// 心がける would otherwise outrank the exact word こころ.
+    /// Each row is one sense, so ranking is per sense, and each word shows up once (its best sense):
+    /// 1. Exact headword, reading, or romaji matches. Score is a sum of JMdict priority tags,
+    ///    so a common compound such as 心がける would otherwise outrank the exact word こころ.
+    /// 2. For English queries, how well the gloss matches (`GlossQueryMatcher`): a sense whose
+    ///    gloss *is* "life" beats one that mentions it in passing, such as 受ける's
+    ///    "to be given (e.g. life, talent)". Later senses rank a little lower.
+    /// 3. Score, then FTS rank.
     func search(query rawQuery: String, limit: Int = 40) -> [JMDictEntry] {
         let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
         openDatabaseIfNeeded()
         guard let dbQueue else { return [] }
 
+        let candidates: [SearchCandidate]
         do {
-            return try dbQueue.read { db in
+            candidates = try dbQueue.read { db in
                 // Build an FTS5 query: "term*" for prefix matching on the last token.
                 let ftsQuery = Self.buildFTSQuery(q)
-                return try JMDictEntry.fetchAll(
-                    db,
-                    sql: """
-                        SELECT e.*
-                        FROM entries e
-                        JOIN entries_fts f ON f.rowid = e.id
-                        WHERE entries_fts MATCH ?
-                        ORDER BY
-                            CASE
-                                WHEN e.expression = ?
-                                    OR e.reading = ?
-                                    OR e.primary_reading = ?
-                                    OR lower(f.romaji) = lower(?)
-                                THEN 0
-                                ELSE 1
-                            END,
-                            e.score DESC,
-                            rank,
-                            e.id ASC
-                        LIMIT ?
-                        """,
-                    arguments: [ftsQuery, q, q, q, q, limit]
-                )
+                // Candidate pools: the most common words, and the closest text matches (bm25
+                // favors short glosses, so it catches rare words whose gloss is exactly the
+                // query). English prefixes match thousands of senses ("go*" → good, gold, …),
+                // so English also gets a whole-word pool, or 行く never makes the cut for "go".
+                var pools: [(match: String, order: String, size: Int)] = [
+                    (ftsQuery, "e.score DESC, rank", 300),
+                    (ftsQuery, "rank", 300),
+                ]
+                if GlossQueryMatcher(query: q) != nil {
+                    pools.append((Self.buildFTSQuery(q, prefixLastToken: false), "e.score DESC, rank", 600))
+                }
+                var byID: [Int64: SearchCandidate] = [:]
+                for pool in pools {
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT c.*,
+                                (SELECT COUNT(*) FROM entries p
+                                 WHERE p.id BETWEEN c.id - 60 AND c.id - 1
+                                     AND p.sequence = c.sequence) AS sense_index
+                            FROM (
+                                SELECT e.*, f.romaji AS fts_romaji, rank AS fts_rank
+                                FROM entries e
+                                JOIN entries_fts f ON f.rowid = e.id
+                                WHERE entries_fts MATCH ?
+                                ORDER BY \(pool.order)
+                                LIMIT ?
+                            ) c
+                            """,
+                        arguments: [pool.match, pool.size]
+                    )
+                    for row in rows {
+                        let entry = try JMDictEntry(row: row)
+                        guard byID[entry.id] == nil else { continue }
+                        byID[entry.id] = SearchCandidate(
+                            entry: entry,
+                            romaji: row["fts_romaji"],
+                            ftsRank: row["fts_rank"] ?? 0,
+                            senseIndex: row["sense_index"] ?? 0
+                        )
+                    }
+                }
+                return Array(byID.values)
             }
         } catch {
             // FTS query syntax error (e.g. user typed a bare operator) — fall back to prefix LIKE
             return searchFallback(query: q, limit: limit)
         }
+        return Self.rankSearchCandidates(candidates, query: q, limit: limit)
+    }
+
+    private struct SearchCandidate {
+        let entry: JMDictEntry
+        let romaji: String?
+        let ftsRank: Double
+        /// 0 for a word's first sense, 1 for its second, and so on.
+        let senseIndex: Int
+    }
+
+    private static func rankSearchCandidates(
+        _ candidates: [SearchCandidate],
+        query q: String,
+        limit: Int
+    ) -> [JMDictEntry] {
+        let matcher = GlossQueryMatcher(query: q)
+        struct Keyed {
+            let candidate: SearchCandidate
+            let exact: Int
+            let bucket: Int
+        }
+        let keyed = candidates.map { c -> Keyed in
+            let e = c.entry
+            let isExactHeadword = e.expression == q || e.reading == q || e.primaryReading == q
+            let isExactRomaji = c.romaji?.lowercased() == q.lowercased()
+            var bucket = GlossQueryMatcher.noMatch
+            if let matcher, let relevance = matcher.relevance(ofGlossary: e.glossary) {
+                bucket = relevance + min(c.senseIndex, 2)
+            }
+            if isExactRomaji, matcher != nil {
+                // "go" is romaji for 五 and 誤 as well as English for 行く. Rank the romaji hit
+                // just below exact English glosses instead of pinning it, so ご words don't
+                // bury 行く (and "taberu", with no English matches, still puts 食べる first).
+                bucket = min(bucket, 1)
+            }
+            let pinned = isExactHeadword || (isExactRomaji && matcher == nil)
+            return Keyed(candidate: c, exact: pinned ? 0 : 1, bucket: bucket)
+        }
+        let sorted = keyed.sorted { a, b in
+            if a.exact != b.exact { return a.exact < b.exact }
+            if a.bucket != b.bucket { return a.bucket < b.bucket }
+            let sa = a.candidate.entry.score ?? 0, sb = b.candidate.entry.score ?? 0
+            if sa != sb { return sa > sb }
+            if a.candidate.senseIndex != b.candidate.senseIndex {
+                return a.candidate.senseIndex < b.candidate.senseIndex
+            }
+            if a.candidate.ftsRank != b.candidate.ftsRank { return a.candidate.ftsRank < b.candidate.ftsRank }
+            return a.candidate.entry.id < b.candidate.entry.id
+        }
+        // One row per word: the detail page opens by headword, so extra senses are noise.
+        var seen = Set<String>()
+        var results: [JMDictEntry] = []
+        for k in sorted {
+            let e = k.candidate.entry
+            guard seen.insert("\(e.sequence)|\(e.expression)").inserted else { continue }
+            results.append(e)
+            if results.count >= limit { break }
+        }
+        return results
     }
 
     private func searchFallback(query: String, limit: Int) -> [JMDictEntry] {
@@ -2212,14 +2297,14 @@ final class JMDictStore {
         }
     }
 
-    private static func buildFTSQuery(_ input: String) -> String {
+    private static func buildFTSQuery(_ input: String, prefixLastToken: Bool = true) -> String {
         // Split on whitespace, quote each token, append * for prefix match on the last token.
         var tokens = input.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return "\"\"" }
         let last = tokens.removeLast()
         let quoted = tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" }
         let lastQ = "\"\(last.replacingOccurrences(of: "\"", with: "\"\""))\""
-        return (quoted + [lastQ + "*"]).joined(separator: " ")
+        return (quoted + [prefixLastToken ? lastQ + "*" : lastQ]).joined(separator: " ")
     }
 
     /// One lookup string per token: merge forward into the **longest** prefix whose concatenation is an exact lexical match.

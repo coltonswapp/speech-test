@@ -44,7 +44,7 @@ class ImmersionStepViewController: TutorStepViewController {
 // MARK: - Start · Hello
 
 /// The Natural hello (name, level) with three plain-language levels, leading into why immersion works.
-final class ImmersionIntroStepViewController: NaturalIntroStepViewController {
+class ImmersionIntroStepViewController: NaturalIntroStepViewController {
 
     override var levelOptions: [(level: TutorLevel, title: String)] {
         [
@@ -66,8 +66,9 @@ final class ImmersionIntroStepViewController: NaturalIntroStepViewController {
 
 // MARK: - Start · Why immersion
 
-/// Comprehensible input in Hana's words, with what a little every day adds up to.
-/// The numbers are this app's own math (`DailyMix` at 10 minutes), not research figures.
+/// Comprehensible input in Hana's words, then as a picture (`ImmersionSweetSpotView`): too easy,
+/// too hard, just right. Immersion is lots of the just-right kind, and the two methods keep you
+/// there, which sets up the two demos.
 final class ImmersionWhyStepViewController: ImmersionStepViewController {
 
     override var progressBeatCount: Int { 2 }
@@ -82,108 +83,31 @@ final class ImmersionWhyStepViewController: ImmersionStepViewController {
     override func play() {
         timeline.after(0.35) { [weak self] in
             self?.chat?.play([
-                .tutorText("Linguist Stephen Krashen calls it comprehensible input."),
+                .tutorText("Linguist Stephen Krashen calls it **comprehensible input**."),
                 .tutorText("You pick up a language by understanding real messages, just a little above your level. The rules sink in on their own."),
-                .tutorText("So the trick is simple: hear a lot of Japanese you can almost understand."),
+                .tutorText("So the trick is simple: hear a lot of Japanese you can **almost** understand."),
             ]) { [weak self] in
-                self?.showFacts()
+                self?.showSweetSpot()
             }
         }
     }
 
-    private func showFacts() {
+    private func showSweetSpot() {
         guard let chat else { return }
         advanceProgressBeat(to: 1)
-        let mix = ImmersionContent.DailyMix(minutes: 10)
-        let yearlyHours = mix.minutes * 365 / 60
-        let yearlyListens = (mix.scenes + mix.clips) * 365
-        let card = ImmersionFactCard(
-            facts: [
-                ("\(yearlyHours)+ hrs", "of real Japanese a year"),
-                ("\(yearlyListens.formatted())", "scenes and clips a year"),
-            ],
-            footnote: "At just 10 minutes a day, every day."
-        )
-        chat.appendCustom(card)
-        HapticsHelper.lightHaptic()
-        timeline.after(0.9) { [weak self] in
-            self?.chat?.play([
-                .tutorText("That's what Shizen is for. Lots of real Japanese, a little every day."),
-                .tutorText("We use two methods. Let me show you."),
-            ]) { [weak self] in
-                self?.revealCTA("Show me")
+        let sweetSpot = ImmersionSweetSpotView()
+        chat.appendInBubbleColumn(sweetSpot)
+        timeline.after(0.45) { [weak self] in
+            guard let self else { return }
+            sweetSpot.play(on: self.timeline) { [weak self] in
+                self?.chat?.play([
+                    .tutorText("That's immersion: lots of Japanese in the **just right** zone, every day."),
+                    .tutorText("Shizen keeps you there with **two methods**. Let me show you."),
+                ]) { [weak self] in
+                    self?.revealCTA("Show me")
+                }
             }
         }
-    }
-}
-
-/// Big numbers side by side on the stat card's surface.
-final class ImmersionFactCard: UIView {
-
-    init(facts: [(value: String, caption: String)], footnote: String?) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = ExperimentPalette.cardSurface
-        layer.cornerRadius = 22
-        layer.cornerCurve = .continuous
-        layer.borderWidth = ExperimentCardStroke.normalWidth
-        layer.borderColor = ExperimentPalette.cardBorder.cgColor
-
-        let tiles = UIStackView(arrangedSubviews: facts.map { Self.tile(value: $0.value, caption: $0.caption) })
-        tiles.distribution = .fillEqually
-        tiles.spacing = 12
-
-        let stack = UIStackView(arrangedSubviews: [tiles])
-        stack.axis = .vertical
-        stack.spacing = 14
-        if let footnote {
-            let label = UILabel()
-            label.text = footnote
-            label.font = .preferredFont(forTextStyle: .footnote)
-            label.textColor = .secondaryLabel
-            label.numberOfLines = 0
-            stack.addArrangedSubview(label)
-        }
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 18),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
-        ])
-
-        isAccessibilityElement = true
-        accessibilityLabel = (facts.map { "\($0.value) \($0.caption)" } + [footnote].compactMap { $0 })
-            .joined(separator: ". ")
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: ImmersionFactCard, _) in
-            view.layer.borderColor = ExperimentPalette.cardBorder.cgColor
-        }
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    private static func tile(value: String, caption: String) -> UIView {
-        let valueLabel = UILabel()
-        valueLabel.text = value
-        let base = UIFont.systemFont(ofSize: 28, weight: .bold)
-        valueLabel.font = base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 28) } ?? base
-        valueLabel.textColor = .label
-        valueLabel.adjustsFontSizeToFitWidth = true
-        valueLabel.minimumScaleFactor = 0.7
-
-        let captionLabel = UILabel()
-        captionLabel.text = caption
-        captionLabel.font = .preferredFont(forTextStyle: .footnote)
-        captionLabel.textColor = .secondaryLabel
-        captionLabel.numberOfLines = 0
-
-        let stack = UIStackView(arrangedSubviews: [valueLabel, captionLabel])
-        stack.axis = .vertical
-        stack.spacing = 2
-        return stack
     }
 }
 
@@ -233,7 +157,11 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
     }
 
     override func buildStage() {
-        setupOnboarding(title: "Method 1 · Story lessons", subtitle: "Hand-crafted audio, made for listening.")
+        if immersion.usesStoryDemo {
+            setupOnboarding(title: "Japanese you can follow", subtitle: "Short stories with help whenever you need it.")
+        } else {
+            setupOnboarding(title: "Method 1 · Story lessons", subtitle: "Hand-crafted audio, made for listening.")
+        }
         removePlayers()
         loadTask?.cancel()
         isRevealed = false
@@ -272,6 +200,11 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
         let level = immersion.jlptLevel
         // The clips screen is next: get its clips and first player loading now.
         immersion.clipPreloader.start(level: level)
+        if immersion.usesStoryDemo, let scenes = ImmersionV2.storyScenes() {
+            spinner.stopAnimating()
+            installScenes(scenes)
+            return
+        }
         loadTask = Task { [weak self] in
             let scenes = await ImmersionContent.previewScenes(level: level)
             guard !Task.isCancelled, let self else { return }
@@ -348,6 +281,9 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
 
         players = scenes.enumerated().map { index, scene in
             let player = ImmersionLessonPreviewViewController(scene: scene)
+            if immersion.usesStoryDemo, scene.scenario.id.hasPrefix("train-station/") {
+                player.sceneImageName = "train-station"
+            }
             pager.host(player, at: index, in: self)
             return player
         }
@@ -365,13 +301,15 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
         currentPlayer?.playFromHost()
         timeline.after(0.7) { [weak self] in
             guard let self else { return }
-            self.guide?.say("Every lesson is a story told in short scenes.")
+            self.guide?.say(!self.immersion.usesStoryDemo || self.scenes.first?.scenario.id != "train-station/asking-the-price"
+                ? "Every lesson is a story told in short scenes."
+                : "Listen for the price question again. This time you’ll hear the answer.")
             self.timeline.after(3.2) { [weak self] in
                 guard let self, !self.hasSwiped else { return }
-                self.guide?.say("Listen along, and tap any word to see what it means.")
+                self.guide?.say("Listen along, and **tap any word** to see what it means.")
                 self.timeline.after(5) { [weak self] in
                     guard let self, self.scenes.count > 1, !self.hasSwiped else { return }
-                    self.guide?.say("Swipe for another scene.")
+                    self.guide?.say("**Swipe** for another scene.")
                 }
             }
         }
@@ -399,7 +337,7 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
         pausedForSwipe = false
         guard isNewPage, !hasSwiped else { return }
         hasSwiped = true
-        guide?.say("Each lesson is a few scenes like these. Tap Next when you're ready.")
+        guide?.say("Each lesson is a few scenes like these. **Tap Next** when you're ready.")
         showCTA()
     }
 
@@ -425,6 +363,8 @@ final class ImmersionLessonsStepViewController: ImmersionStepViewController {
 /// two YouTube embeds load ahead of the swipe.
 final class ImmersionClipsStepViewController: ImmersionStepViewController {
 
+    var clipsTitle = "Method 2 · Real clips"
+
     /// Seconds before Next shows without a swipe or a word tap.
     private static let ctaDelay: TimeInterval = 8
 
@@ -443,6 +383,7 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
     private var isRevealed = false
     private var hasRevealedCTA = false
     private var hasPlayedIn = false
+    private var sharedPhrase: String?
     private var hasTappedWord = false
     private var hasSwiped = false
 
@@ -462,7 +403,9 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
     }
 
     override func buildStage() {
-        setupOnboarding(title: "Method 2 · Real clips", subtitle: "Real Japanese, picked for your level.")
+        setupOnboarding(title: clipsTitle, subtitle: !immersion.usesStoryDemo
+            ? "Real Japanese, picked for your level."
+            : "Real voices, with the same help a tap away.")
         removePlayers()
         loadTask?.cancel()
         isRevealed = false
@@ -541,16 +484,9 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         return super.gestureRecognizer(gestureRecognizer, shouldReceive: touch)
     }
 
-    /// Replaces the hand-off to the coordinator; the playground uses it to close.
-    var continueHandler: (() -> Void)?
-
     override func ctaTapped() {
         players.forEach { $0?.pausePlayback() }
-        if let continueHandler {
-            continueHandler()
-        } else {
-            super.ctaTapped()
-        }
+        super.ctaTapped()
     }
 
     // MARK: Layout
@@ -559,6 +495,13 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
     /// over the transcript's end instead of resizing the players.
     private func installClips(_ clips: [ImmersionContent.TasteClip]) {
         self.clips = clips
+        if immersion.usesStoryDemo, let match = ImmersionV2.match(in: clips) {
+            let first = self.clips.remove(at: match.index)
+            self.clips.insert(first, at: 0)
+            sharedPhrase = match.phrase
+        } else {
+            sharedPhrase = nil
+        }
         players = Array(repeating: nil, count: clips.count)
         currentPage = 0
 
@@ -609,15 +552,19 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         currentPlayer?.startPlayback()
         timeline.after(0.7) { [weak self] in
             guard let self else { return }
-            self.guide?.say(self.clips.count > 1
-                ? "These are real clips, picked for your level."
-                : "This is a real clip, picked for your level.")
+            if let phrase = self.sharedPhrase, self.currentPage == 0 {
+                self.guide?.say("Listen for **\(phrase)** from the station story.")
+            } else {
+                self.guide?.say(self.clips.count > 1
+                    ? "These are real clips, picked for **your level**."
+                    : "This is a real clip, picked for **your level**.")
+            }
             self.timeline.after(3.2) { [weak self] in
                 guard let self, !self.hasTappedWord, !self.hasSwiped else { return }
-                self.guide?.say("Tap any word to see what it means.")
+                self.guide?.say("**Tap any word** to see what it means.")
                 self.timeline.after(5) { [weak self] in
                     guard let self, self.clips.count > 1, !self.hasTappedWord, !self.hasSwiped else { return }
-                    self.guide?.say("Not your thing? Swipe for another.")
+                    self.guide?.say("Not your thing? **Swipe** for another.")
                 }
             }
         }
@@ -658,8 +605,8 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         guard !hasTappedWord else { return }
         hasTappedWord = true
         guide?.say(hasSwiped || clips.count < 2
-            ? "Nice! Tap Next when you're ready."
-            : "Nice! Swipe for another, or tap Next.")
+            ? "Nice! **Tap Next** when you're ready."
+            : "Nice! **Swipe** for another, or **tap Next**.")
         showCTA()
     }
 
@@ -667,8 +614,8 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
         guard !hasSwiped else { return }
         hasSwiped = true
         guide?.say(hasTappedWord
-            ? "You'll get a few of these daily. Tap Next!"
-            : "You'll get a few of these daily. Tap a word!")
+            ? "You'll get a few of these daily. **Tap Next!**"
+            : "You'll get a few of these daily. **Tap a word!**")
         showCTA()
     }
 
@@ -684,7 +631,7 @@ final class ImmersionClipsStepViewController: ImmersionStepViewController {
 
 /// Daily minutes, each shown as the lessons and clips it holds; the eight-week stat; a faux
 /// "building your plan" checklist; then the day's mix.
-final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
+class ImmersionPlanStepViewController: NaturalPlanStepViewController {
 
     private var immersion: ImmersionSession { natural as! ImmersionSession }
 
@@ -695,21 +642,59 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
             "A scene takes about three minutes. Most clips, about one.",
             ImmersionContent.minuteOptions.enumerated().map { index, minutes in
                 let icon = icons.indices.contains(index) ? icons[index] : "🎧"
-                return (minutes, "\(icon)  \(minutes) min · \(ImmersionContent.DailyMix(minutes: minutes).summary)")
+                return (minutes, "\(icon)  \(minutes) min a day")
             }
         )
+    }
+
+    /// What the minutes hold, so "10 min" reads as something concrete.
+    override func planOptionDetail(minutes: Int) -> String? {
+        "That's \(ImmersionContent.DailyMix(minutes: minutes).summary)"
     }
 
     override var planGeneratingTitle: String { "Building your plan…" }
     override var planGeneratingSubtitle: String { "Hana is lining up what you'll hear." }
 
+    /// Six rows so the build reads as real work; each is from the answers or the day's mix.
     override var planChecklist: [String] {
         let mix = immersion.dailyMix
         return [
             "Matching lessons and clips to \(natural.track) Japanese",
+            "Setting transcripts to “\(natural.level.title)”",
             "Starting you on \(immersion.firstLesson.title)",
-            "Lining up \(mix.clips) clips a day at your level",
+            "Picking \(mix.scenes) story \(mix.scenes == 1 ? "scene" : "scenes") a day",
+            "Lining up \(mix.clips) \(mix.clips == 1 ? "clip" : "clips") a day at your level",
+            "Fitting it all into \(natural.minutesPerDay) min a day",
         ]
+    }
+
+    /// Where Hana works while the plan builds: the empty CTA area, under the checklist.
+    private let hanaSpot = UIView()
+    private static let hanaSize: CGFloat = 120
+
+    override func buildStage() {
+        super.buildStage()
+        // On `view`, below the clipped stage. Re-added each build so constraints don't pile up.
+        hanaSpot.removeFromSuperview()
+        hanaSpot.translatesAutoresizingMaskIntoConstraints = false
+        hanaSpot.isUserInteractionEnabled = false
+        view.addSubview(hanaSpot)
+        NSLayoutConstraint.activate([
+            hanaSpot.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            hanaSpot.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
+            hanaSpot.widthAnchor.constraint(equalToConstant: Self.hanaSize),
+            hanaSpot.heightAnchor.constraint(equalToConstant: Self.hanaSize),
+        ])
+    }
+
+    /// She steps out of the stat chat and gets to work at the bottom while the checklist runs;
+    /// the plan's chat flies her back in once it's built.
+    override func willGeneratePlan() {
+        guard let hanaStage else { return }
+        if let frame = interludeChat?.detachMascot() {
+            hanaStage.appear(at: frame)
+        }
+        hanaStage.dock(at: hanaSpot, expression: MascotPreset.working.expression)
     }
 
     override var statUnit: String { "listens" }
@@ -719,11 +704,7 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
     }
 
     override var statReactions: [TutorLine] {
-        [
-            TutorLine("うわー！8週間でこんなに聞けるの？", "Whoa, you'll hear this much in 8 weeks?"),
-            TutorLine("毎日ちょっとずつで大丈夫。", "A little every day is all it takes."),
-            TutorLine("頑張ろうね！", "Let's do this!"),
-        ]
+        [TutorLine("毎日ちょっとずつで大丈夫。", "A little every day is all it takes.")]
     }
 
     override var planReadyHeader: (title: String, subtitle: String) {
@@ -742,7 +723,7 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
                     symbol: "headphones",
                     tint: TutorPalette.sakura,
                     title: "\(mix.scenes) story \(mix.scenes == 1 ? "scene" : "scenes")",
-                    detail: "From \(immersion.firstLesson.title)",
+                    detail: !immersion.usesStoryDemo ? "From \(immersion.firstLesson.title)" : "Follow the dialogue line by line",
                     weight: CGFloat(mix.scenes * 3)
                 ),
                 ImmersionDailyMixCard.Row(
@@ -781,11 +762,9 @@ final class ImmersionPlanStepViewController: NaturalPlanStepViewController {
         "Lessons build your ear. Clips put it to work. Both are immersion."
     }
 
+    /// One line: the header already says the plan is ready.
     override var pathReadyLines: [TutorLine] {
-        [
-            TutorLine("プラン、できたよ！", "Your plan is ready!"),
-            TutorLine("レッスンも動画も、毎日ちょっとずつね。", "Lessons and videos, a little each day."),
-        ]
+        [TutorLine("頑張ろうね！", "Let's do this!")]
     }
 }
 
@@ -1040,7 +1019,7 @@ final class ImmersionDailyMixCard: UIView {
 // MARK: - Commitment · Promise
 
 /// Slide to promise the daily minutes they just picked on the plan step.
-final class ImmersionCommitStepViewController: NaturalCommitStepViewController {
+class ImmersionCommitStepViewController: NaturalCommitStepViewController {
 
     private var minutes: Int { natural.minutesPerDay }
 
@@ -1064,10 +1043,359 @@ final class ImmersionCommitStepViewController: NaturalCommitStepViewController {
     }
 }
 
+// MARK: - Commitment · Promise + reminder (swipe-up flow)
+
+/// The swipe-up flow's promise and reminder on one screen: once Hana says 約束だよ！ she asks to
+/// nudge them each day, steps aside, and the time picker slides in where the slider was.
+final class ImmersionCommitReminderStepViewController: ImmersionCommitStepViewController {
+
+    private let reminder = ImmersionReminderAsk()
+    private var chatAbovePicker: NSLayoutConstraint?
+    /// Hana has said the reminders stop if they stop opening the app; the CTA now moves on.
+    private var isReassured = false
+
+    private var isPreviewMode: Bool { coordinator?.isPreviewMode != false }
+
+    override var progressBeatCount: Int { 3 }
+
+    /// Right after the pace: following the plan is how they reach their goal, so make it a promise.
+    override var commitHeader: (title: String, subtitle: String) {
+        ("Make it a promise.", "Reaching your goal starts with showing up.")
+    }
+
+    /// Short and mostly English for pace; Japanese only on lines that read at a glance.
+    override var askMessages: [TutorChatView.Message] {
+        let goal = (natural as? ImmersionSession)?.listeningGoal
+        return [
+            .tutorJapanese(TutorLine("よし！", "Alright!")),
+            .tutorText(goal.map { "To **\($0.wish)**, we'll follow this plan together." }
+                ?? "To reach your goal, we'll follow this plan together."),
+            .tutorText("It works when you show up, so let's make it official. Can you promise me **\(natural.minutesPerDay) minutes** a day?"),
+        ]
+    }
+
+    override var dealMessages: [TutorChatView.Message] {
+        [
+            .tutorJapanese(TutorLine("約束だよ！", "It's a promise!")),
+            .tutorText("Want me to give you a **nudge** each day, so you keep it?"),
+            // Before the choice, so it can count toward it.
+            ImmersionReminderAsk.stopsOnTheirOwnMessage,
+        ]
+    }
+
+    override func buildStage() {
+        super.buildStage()
+        isReassured = false
+        reminder.reset(isPreviewMode: isPreviewMode) { [weak self] in self?.notNowTapped() }
+        reminder.install(in: stage)
+        // Only once the picker is in; until then the chat keeps the room above Hana and the slider.
+        chatAbovePicker = chat?.bottomAnchor.constraint(lessThanOrEqualTo: reminder.pickerCard.topAnchor, constant: -16)
+    }
+
+    override func dealDidFinish() {
+        advanceProgressBeat(to: 2)
+        transitionHeader(title: "When should Hana remind you?", subtitle: "One nudge a day, only if you haven't listened yet.")
+        if let hana {
+            UIView.animate(withDuration: AnimationDefaults.fastDuration) { hana.alpha = 0 }
+        }
+        chatAbovePicker?.isActive = true
+        UIView.animate(withDuration: AnimationDefaults.fastDuration) { self.view.layoutIfNeeded() }
+        slideIn([reminder.pickerCard])
+        reminder.revealNotNow()
+        revealCTA("Remind me")
+    }
+
+    override func ctaTapped() {
+        if isReassured {
+            coordinator?.next()
+            return
+        }
+        reminder.remind(minutesPerDay: natural.minutesPerDay, isPreviewMode: isPreviewMode) { [weak self] remindersOn in
+            self?.answered(remindersOn: remindersOn)
+        }
+    }
+
+    private func notNowTapped() {
+        reminder.skip(isPreviewMode: isPreviewMode) { [weak self] in
+            self?.answered(remindersOn: false)
+        }
+    }
+
+    /// Either answer: the picker steps aside, Hana comes back to her spot, and she has a word
+    /// before the CTA moves on. With reminders on, that they stop if the learner does.
+    private func answered(remindersOn: Bool) {
+        hideCTA(animated: true)
+        reminder.settle { [weak self] in
+            // Its pin above the picker went with the picker; the chat fills down to Hana again.
+            self?.chatAbovePicker = nil
+            UIView.animate(withDuration: AnimationDefaults.fastDuration) { self?.view.layoutIfNeeded() }
+        }
+        bringBackHana(cheering: remindersOn)
+        let lines = remindersOn ? reminder.reassuranceMessages(includesStopNote: false) : reminder.noRemindersMessages()
+        chat?.play(lines) { [weak self] in
+            self?.isReassured = true
+            self?.revealCTA(remindersOn ? "Sounds good" : "Continue")
+        }
+    }
+
+    /// She stepped aside for the picker (`dealDidFinish`); pop her back in, reacting to the
+    /// answer (a spin for reminders on, a curious tilt for not now), then idling between lines.
+    private func bringBackHana(cheering: Bool) {
+        guard let hana else { return }
+        if hana.alpha < 1 {
+            hana.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+            UIView.animate(springDuration: 0.5, bounce: 0.35) {
+                hana.alpha = 1
+                hana.transform = .identity
+            }
+        }
+        hanaReact(cheering: cheering)
+    }
+}
+
+// MARK: - Commitment · Reminder
+
+/// Right after the promise: when Hana should nudge them each day. This screen is the soft ask,
+/// so "Not now" never spends the one-time system prompt; "Remind me" brings it up. Either answer
+/// moves on, and a declined prompt just means no reminders (`StudyReminders`).
+class ImmersionReminderStepViewController: ImmersionStepViewController {
+
+    private var chat: TutorChatView?
+    private let reminder = ImmersionReminderAsk()
+    /// Hana has said the reminders stop if they stop opening the app; the CTA now moves on.
+    private var isReassured = false
+
+    private var isPreviewMode: Bool { coordinator?.isPreviewMode != false }
+
+    override func buildStage() {
+        isReassured = false
+        setupOnboarding(
+            title: "When should Hana remind you?",
+            subtitle: "One nudge a day, only if you haven't listened yet."
+        )
+
+        let chat = makeChat()
+        self.chat = chat
+        reminder.reset(isPreviewMode: isPreviewMode) { [weak self] in self?.notNowTapped() }
+
+        stage.addSubview(chat)
+        reminder.install(in: stage)
+        let chatFillsStage = chat.bottomAnchor.constraint(equalTo: reminder.pickerCard.topAnchor, constant: -16)
+        chatFillsStage.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            chat.topAnchor.constraint(equalTo: stage.topAnchor),
+            chat.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            chat.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            chat.bottomAnchor.constraint(lessThanOrEqualTo: reminder.pickerCard.topAnchor, constant: -16),
+            chatFillsStage,
+        ])
+        scrollUnderHeader(chat, scrollView: chat.scrollContainer)
+    }
+
+    override func play() {
+        let lines = [
+            TutorLine("約束、一緒に守ろうね。", "Let's keep that promise together."),
+            TutorLine("毎日、声をかけてもいい？", "Can I give you a nudge each day?"),
+        ].map { TutorChatView.Message.tutorJapanese($0) }
+        timeline.after(0.35) { [weak self] in
+            self?.chat?.play(lines) { [weak self] in
+                guard let self else { return }
+                self.slideIn([self.reminder.pickerCard])
+                self.reminder.revealNotNow()
+                self.revealCTA("Remind me")
+            }
+        }
+    }
+
+    override func ctaTapped() {
+        if isReassured {
+            coordinator?.next()
+            return
+        }
+        reminder.remind(minutesPerDay: immersion.minutesPerDay, isPreviewMode: isPreviewMode) { [weak self] remindersOn in
+            guard let self else { return }
+            guard remindersOn else {
+                self.coordinator?.next()
+                return
+            }
+            self.reassure()
+        }
+    }
+
+    private func notNowTapped() {
+        reminder.skip(isPreviewMode: isPreviewMode) { [weak self] in
+            self?.coordinator?.next()
+        }
+    }
+
+    /// Reminders are on: before moving on, Hana says they'll stop if the learner does.
+    private func reassure() {
+        hideCTA(animated: true)
+        reminder.settle { [weak self] in
+            guard let self, let chat = self.chat else { return }
+            // Its only bottom pins were to the picker: down to the stage's bottom (above the CTA).
+            chat.bottomAnchor.constraint(equalTo: self.stage.bottomAnchor).isActive = true
+            UIView.animate(withDuration: AnimationDefaults.fastDuration) { self.view.layoutIfNeeded() }
+        }
+        chat?.play(reminder.reassuranceMessages()) { [weak self] in
+            self?.isReassured = true
+            self?.revealCTA("Sounds good")
+        }
+    }
+}
+
+/// The reminder soft ask's controls: a time wheel in a card above a "Not now" link, pinned to the
+/// bottom of the stage. The screen supplies the "Remind me" CTA and calls `remind` or `skip`.
+@MainActor
+final class ImmersionReminderAsk {
+
+    let pickerCard = UIView()
+    private let timePicker = UIDatePicker()
+    private let notNowButton = UIButton(type: .system)
+    private var isFinishing = false
+
+    /// Hidden and ready to reveal; call from `buildStage`.
+    func reset(isPreviewMode: Bool, onNotNow: @escaping () -> Void) {
+        isFinishing = false
+
+        timePicker.datePickerMode = .time
+        timePicker.preferredDatePickerStyle = .wheels
+        timePicker.minuteInterval = 5
+        // The playground is intentionally side-effect free: don't even read a real learner's
+        // reminder preference while rendering the preview.
+        let initialTime = isPreviewMode ? StudyReminders.defaultTime : StudyReminders.time
+        timePicker.date = Calendar.current.date(from: initialTime) ?? Date()
+        timePicker.translatesAutoresizingMaskIntoConstraints = false
+
+        pickerCard.subviews.forEach { $0.removeFromSuperview() }
+        pickerCard.removeFromSuperview()
+        pickerCard.backgroundColor = ExperimentPalette.cardSurface
+        pickerCard.layer.cornerRadius = 24
+        pickerCard.layer.cornerCurve = .continuous
+        pickerCard.layer.borderWidth = ExperimentCardStroke.normalWidth
+        pickerCard.layer.borderColor = ExperimentPalette.cardBorder.cgColor
+        pickerCard.translatesAutoresizingMaskIntoConstraints = false
+        pickerCard.alpha = 0
+        pickerCard.addSubview(timePicker)
+
+        var notNow = UIButton.Configuration.plain()
+        notNow.title = "Not now"
+        notNow.baseForegroundColor = .secondaryLabel
+        notNowButton.configuration = notNow
+        notNowButton.removeFromSuperview()
+        // Same identifier, so a rebuilt stage replaces the action instead of stacking another.
+        notNowButton.addAction(UIAction(identifier: UIAction.Identifier("reminderNotNow")) { _ in onNotNow() }, for: .touchUpInside)
+        notNowButton.translatesAutoresizingMaskIntoConstraints = false
+        notNowButton.alpha = 0
+        notNowButton.isUserInteractionEnabled = false
+    }
+
+    /// Pins the card and "Not now" to the bottom of `stage`.
+    func install(in stage: UIView) {
+        stage.addSubview(pickerCard)
+        stage.addSubview(notNowButton)
+        NSLayoutConstraint.activate([
+            pickerCard.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: 24),
+            pickerCard.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -24),
+            pickerCard.bottomAnchor.constraint(equalTo: notNowButton.topAnchor, constant: -8),
+
+            timePicker.topAnchor.constraint(equalTo: pickerCard.topAnchor, constant: 4),
+            timePicker.bottomAnchor.constraint(equalTo: pickerCard.bottomAnchor, constant: -4),
+            timePicker.centerXAnchor.constraint(equalTo: pickerCard.centerXAnchor),
+            timePicker.leadingAnchor.constraint(greaterThanOrEqualTo: pickerCard.leadingAnchor, constant: 8),
+
+            notNowButton.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+            notNowButton.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+        ])
+    }
+
+    /// Fades in "Not now" just after the card slides in (the screen calls `slideIn` on the card).
+    func revealNotNow() {
+        notNowButton.isUserInteractionEnabled = true
+        UIView.animate(withDuration: AnimationDefaults.fastDuration, delay: 0.3) {
+            self.notNowButton.alpha = 1
+        }
+    }
+
+    /// "Remind me": saves the time and shows the system prompt the first time. `next` gets
+    /// whether reminders ended up on; a "Don't Allow" still moves on. The playground can't ask,
+    /// so it reports on, to show what follows.
+    func remind(minutesPerDay: Int, isPreviewMode: Bool, then next: @escaping (_ remindersOn: Bool) -> Void) {
+        guard !isFinishing else { return }
+        isFinishing = true
+        HapticsHelper.lightHaptic()
+        if isPreviewMode {
+            next(true)
+            return
+        }
+        guard let uid = AuthService.shared.userId else {
+            next(false)
+            return
+        }
+        let time = Calendar.current.dateComponents([.hour, .minute], from: timePicker.date)
+        Task { @MainActor in
+            guard AuthService.shared.userId == uid else { return }
+            let remindersOn = await StudyReminders.enable(at: time, minutesPerDay: minutesPerDay)
+            guard AuthService.shared.userId == uid else { return }
+            next(remindersOn)
+        }
+    }
+
+    /// Once reminders are on: the picker and "Not now" step aside for Hana's reassurance. They
+    /// fade, then leave the layout (taking the chat's pins to them along), so the chat can use
+    /// their room; `then` runs once they're gone, for the screen to re-pin its chat.
+    func settle(then gone: @escaping () -> Void) {
+        timePicker.isEnabled = false
+        notNowButton.isUserInteractionEnabled = false
+        UIView.animate(withDuration: AnimationDefaults.fastDuration, animations: {
+            self.pickerCard.alpha = 0
+            self.notNowButton.alpha = 0
+        }, completion: { _ in
+            self.pickerCard.removeFromSuperview()
+            self.notNowButton.removeFromSuperview()
+            gone()
+        })
+    }
+
+    /// No reminders ("Not now", or "Don't Allow" in the system prompt): no pressure. There's no
+    /// reminder setting elsewhere in the app yet, so don't point to one.
+    func noRemindersMessages() -> [TutorChatView.Message] {
+        [.tutorText("No problem! I'll be right here whenever you want to **listen**.")]
+    }
+
+    /// The promise that reminders won't outstay their welcome. True to `StudyReminders`: only
+    /// the next week is ever queued, and only opening the app tops it up, so a learner who stops
+    /// opening it stops hearing from us within a week.
+    static let stopsOnTheirOwnMessage = TutorChatView.Message.tutorText(
+        "And if you stop opening Shizen, they **stop on their own**. No guilt trips."
+    )
+
+    /// Hana confirms the time. With `includesStopNote`, the stop-on-their-own promise follows;
+    /// flows that say it before the choice (so it can count) leave it out.
+    func reassuranceMessages(includesStopNote: Bool = true) -> [TutorChatView.Message] {
+        let time = timePicker.date.formatted(date: .omitted, time: .shortened)
+        var messages: [TutorChatView.Message] = [.tutorText("Done! I'll check in around **\(time)**.")]
+        if includesStopNote {
+            messages.append(Self.stopsOnTheirOwnMessage)
+        }
+        return messages
+    }
+
+    /// "Not now": no system prompt, so it's still unspent for later.
+    func skip(isPreviewMode: Bool, then next: @escaping () -> Void) {
+        guard !isFinishing else { return }
+        isFinishing = true
+        if !isPreviewMode {
+            Analytics.track(.studyReminderPermission, ["granted": false, "skipped": true])
+        }
+        next()
+    }
+}
+
 // MARK: - Hard sell · Welcome
 
 /// The last screen, after the paywall: a warm welcome and what's waiting. The CTA closes the flow.
-final class ImmersionWelcomeStepViewController: TutorReadyStepViewController {
+class ImmersionWelcomeStepViewController: TutorReadyStepViewController {
 
     override var locksOnboardingBack: Bool { true }
     override var hidesOnboardingProgress: Bool { true }
@@ -1093,17 +1421,16 @@ final class ImmersionWelcomeStepViewController: TutorReadyStepViewController {
     override var readyBadgeEnglish: String { "Welcome!" }
     override var readyCapsules: [String] {
         [
-            "🎧  \(immersion.firstLesson.title)",
+            // The lesson titles carry their own emoji.
+            immersion.firstLesson.title,
             "📱  Clips at your level",
             "⏱️  \(immersion.minutesPerDay) min a day",
         ]
     }
+    /// Two of Hana's lines at most: a third runs under the CTA on a 6.1" screen.
     override var readyLeadLines: [TutorLine] {
-        [
-            TutorLine("やったー！仲間になってくれて、ありがとう！", "Yay! Thank you for joining me!"),
-            TutorLine("一緒に日本語、いっぱい聞こうね！", "Let's listen to lots of Japanese together!"),
-        ]
+        [TutorLine("仲間になってくれて、ありがとう！", "Thank you for joining me!")]
     }
-    override var readyFarewell: TutorLine { TutorLine("これからよろしくね！", "I'm excited to learn with you!") }
+    override var readyFarewell: TutorLine { TutorLine("一緒にいっぱい聞こうね！", "Let's listen to lots together!") }
     override var readyCTA: String { "Let's go" }
 }

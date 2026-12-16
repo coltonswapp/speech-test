@@ -39,6 +39,29 @@ enum WhatsNewFlowPresenter {
         )
     }
 
+    /// The current version's release, when it has items this build may show.
+    /// Settings shows its What's New row only when this is non-nil.
+    static func currentRelease() -> (release: WhatsNewChangelog.Release, version: AppVersion)? {
+        guard let current = AppVersion.current,
+              let release = WhatsNewChangelog.load().release(for: current),
+              release.hasPresentableItems else { return nil }
+        return (release, current)
+    }
+
+    /// Settings → General → What's New. Records last-seen so launch won't show it again,
+    /// and skips the review invite: the user came looking for the changelog.
+    static func presentFromSettings(from presenter: UIViewController) {
+        guard let (release, version) = currentRelease() else { return }
+        let sheet = WhatsNewSheetController(
+            release: release,
+            version: version,
+            quotes: [],
+            isPreview: false,
+            offersReview: false
+        )
+        presenter.present(sheet, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
     #if DEBUG
     /// Settings → Debug → Playground. Does not record last-seen or review cooldown.
     static func presentPreview(from presenter: UIViewController) {
@@ -114,23 +137,27 @@ final class WhatsNewSheetController: UINavigationController, UIAdaptivePresentat
     private let version: AppVersion
     private let quotes: [WhatsNewChangelog.ReviewQuote]
     private let isPreview: Bool
+    private let offersReview: Bool
     private var didFinishWhatsNew = false
 
     init(
         release: WhatsNewChangelog.Release,
         version: AppVersion,
         quotes: [WhatsNewChangelog.ReviewQuote],
-        isPreview: Bool
+        isPreview: Bool,
+        offersReview: Bool = true
     ) {
         self.version = version
         self.quotes = quotes
         self.isPreview = isPreview
+        self.offersReview = offersReview
         super.init(nibName: nil, bundle: nil)
 
         restorationIdentifier = WhatsNewFlowPresenter.presentationIdentifier
         modalPresentationStyle = .pageSheet
         // Stay on What's New until Continue or X; both move to the review invite.
-        isModalInPresentation = true
+        // Opened from Settings there's no invite, so a swipe down may dismiss it.
+        isModalInPresentation = offersReview
         if let sheet = sheetPresentationController {
             sheet.detents = [.large()]
             sheet.prefersGrabberVisible = true
@@ -175,7 +202,7 @@ final class WhatsNewSheetController: UINavigationController, UIAdaptivePresentat
         }
 
         guard showReview else { return }
-        let skipReview = !isPreview && WhatsNewStore.hasLeftReview
+        let skipReview = !offersReview || (!isPreview && WhatsNewStore.hasLeftReview)
         if skipReview {
             dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
             return

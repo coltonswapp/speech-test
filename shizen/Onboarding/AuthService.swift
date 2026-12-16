@@ -20,6 +20,8 @@ struct AuthAccount {
 
 enum AuthServiceError: LocalizedError {
     case canceled
+    case operationInProgress
+    case nonceUnavailable
     case missingPresentingViewController
     case missingGoogleClientID
     case missingIDToken
@@ -29,6 +31,10 @@ enum AuthServiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .operationInProgress:
+            return "Another account operation is in progress. Please try again."
+        case .nonceUnavailable:
+            return "Couldn’t start secure sign-in. Please try again."
         case .canceled:
             return nil
         case .missingPresentingViewController:
@@ -92,6 +98,8 @@ final class AuthService: NSObject {
     static let userDidChangeNotification = Notification.Name("AuthService.userDidChange")
 
     private var authStateHandle: AuthStateDidChangeListenerHandle?
+    private var accountOperationInProgress = false
+    private var validationTask: Task<Void, Never>?
     private var currentNonce: String?
     private var appleSignInContinuation: CheckedContinuation<Bool, Error>?
     private var appleReauthContinuation: CheckedContinuation<AppleReauthResponse, Error>?
@@ -115,10 +123,52 @@ final class AuthService: NSObject {
         applyGoogleConfigurationIfAvailable()
         syncUser(Auth.auth().currentUser)
         guard authStateHandle == nil else { return }
-        authStateHandle = Auth.auth().addStateDidChangeListener { [weak self] _, user in
+        authStateHandle = Auth.auth().addStateDidChangeListener { [weak self] _, _ in
             Task { @MainActor in
-                self?.syncUser(user)
+                self?.syncUser(Auth.auth().currentUser)
             }
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(validateSession),
+            name: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil)
+        validateSession()
+    }
+
+    /// Recheck restored sessions. A temporary outage must not erase a usable offline session.
+    @objc func validateSession() {
+        guard !accountOperationInProgress, let user = Auth.auth().currentUser, !user.isAnonymous else { return }
+        validationTask?.cancel()
+        validationTask = Task {
+            if let apple = user.providerData.first(where: { $0.providerID == "apple.com" }) {
+                // The SDK can return .notFound together with an error. Keep the state.
+                let state = await withCheckedContinuation { continuation in
+                    ASAuthorizationAppleIDProvider().getCredentialState(forUserID: apple.uid) { state, _ in
+                        continuation.resume(returning: state)
+                    }
+                }
+                if state == .revoked || state == .notFound {
+                    invalidateSession(user)
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            do {
+                _ = try await user.getIDToken(forcingRefresh: true)
+            } catch {
+                let failure = error as NSError
+                let invalid: [AuthErrorCode] = [.userDisabled, .userNotFound, .invalidUserToken, .userTokenExpired]
+                if failure.domain == AuthErrors.domain, invalid.contains(where: { $0.rawValue == failure.code }) {
+                    invalidateSession(user)
+                }
+            }
+        }
+    }
+
+    private func invalidateSession(_ user: User) {
+        guard !Task.isCancelled, !accountOperationInProgress, Auth.auth().currentUser === user else { return }
+        do {
+            try signOut()
+        } catch {
+            logger.error("Could not clear invalid Firebase session")
         }
     }
 
@@ -146,13 +196,15 @@ final class AuthService: NSObject {
     }
 
     func signInWithApple(presenting viewController: UIViewController) async throws -> Bool {
-        try await ensureReadyToSignIn()
+        try beginAccountOperation()
+        defer { accountOperationInProgress = false }
+        start()
         guard let window = viewController.view.window ?? Self.keyWindow() else {
             throw AuthServiceError.missingPresentingViewController
         }
         presentingWindow = window
 
-        let nonce = Self.randomNonceString()
+        let nonce = try Self.randomNonceString()
         currentNonce = nonce
 
         let request = ASAuthorizationAppleIDProvider().createRequest()
@@ -171,7 +223,9 @@ final class AuthService: NSObject {
     }
 
     func signInWithGoogle(presenting viewController: UIViewController) async throws -> Bool {
-        try await ensureReadyToSignIn()
+        try beginAccountOperation()
+        defer { accountOperationInProgress = false }
+        start()
         applyGoogleConfigurationIfAvailable()
         guard googleClientID() != nil, GIDSignIn.sharedInstance.configuration != nil else {
             throw AuthServiceError.missingGoogleClientID
@@ -195,8 +249,9 @@ final class AuthService: NSObject {
     }
 
     func signOut() throws {
-        GIDSignIn.sharedInstance.signOut()
+        guard !accountOperationInProgress else { throw AuthServiceError.operationInProgress }
         try Auth.auth().signOut()
+        GIDSignIn.sharedInstance.signOut()
         OnboardingStore.clearAnswers()
         syncUser(nil)
     }
@@ -213,32 +268,28 @@ final class AuthService: NSObject {
         guard let user = Auth.auth().currentUser, !user.isAnonymous else {
             throw AuthServiceError.notSignedIn
         }
+        try beginAccountOperation()
+        defer { accountOperationInProgress = false }
         let uid = user.uid
         let provider = try Self.deletionProvider(for: user)
 
         let appleAuthorizationCode = try await reauthenticate(user, provider: provider, presenting: viewController)
 
+        guard Auth.auth().currentUser?.uid == uid else { throw AuthServiceError.notSignedIn }
         LearnerFirestore.isPausedForAccountDeletion = true
         defer { LearnerFirestore.isPausedForAccountDeletion = false }
         try await LearnerFirestore.deleteUserData(uid: uid)
 
-        if provider == .apple {
-            if let appleAuthorizationCode {
-                do {
-                    try await Auth.auth().revokeToken(withAuthorizationCode: appleAuthorizationCode)
-                } catch {
-                    // The data is already gone; finish the deletion rather than strand the account.
-                    logger.error("Apple token revoke failed: \(error.localizedDescription, privacy: .public)")
-                }
-            } else {
-                logger.error("Apple reauth returned no authorization code; skipping token revoke")
-            }
+        if let appleAuthorizationCode {
+            await revokeAppleToken(appleAuthorizationCode)
         }
 
         do {
             try await user.delete()
         } catch let error where Self.requiresRecentLogin(error) {
-            _ = try await reauthenticate(user, provider: provider, presenting: viewController)
+            if let code = try await reauthenticate(user, provider: provider, presenting: viewController) {
+                await revokeAppleToken(code)
+            }
             try await user.delete()
         }
 
@@ -247,6 +298,15 @@ final class AuthService: NSObject {
             try? await GIDSignIn.sharedInstance.disconnect()
         }
         clearLocalData(forDeletedUserId: uid)
+    }
+
+    private func revokeAppleToken(_ code: String) async {
+        do {
+            try await Auth.auth().revokeToken(withAuthorizationCode: code)
+        } catch {
+            // The data is already gone. Finish deletion rather than strand the account.
+            logger.error("Apple token revoke failed: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
     /// Signs in again with the account's provider. Returns Apple's new authorization code, for revoking.
@@ -258,13 +318,16 @@ final class AuthService: NSObject {
         switch provider {
         case .apple:
             let response = try await requestAppleReauth(presenting: viewController)
+            guard let code = response.authorizationCode, !code.isEmpty else {
+                throw AuthServiceError.invalidAppleResponse
+            }
             let credential = OAuthProvider.appleCredential(
                 withIDToken: response.idToken,
                 rawNonce: response.rawNonce,
                 fullName: nil
             )
             try await user.reauthenticate(with: credential)
-            return response.authorizationCode
+            return code
 
         case .google:
             applyGoogleConfigurationIfAvailable()
@@ -298,7 +361,7 @@ final class AuthService: NSObject {
         }
         presentingWindow = window
 
-        let nonce = Self.randomNonceString()
+        let nonce = try Self.randomNonceString()
         currentNonce = nonce
 
         let request = ASAuthorizationAppleIDProvider().createRequest()
@@ -353,8 +416,10 @@ final class AuthService: NSObject {
         GIDSignIn.sharedInstance.handle(url)
     }
 
-    private func ensureReadyToSignIn() async throws {
-        start()
+    private func beginAccountOperation() throws {
+        guard !accountOperationInProgress else { throw AuthServiceError.operationInProgress }
+        validationTask?.cancel()
+        accountOperationInProgress = true
     }
 
     private func signInToFirebase(with credential: AuthCredential) async throws -> Bool {
@@ -386,9 +451,16 @@ final class AuthService: NSObject {
     }
 
     private func assignUserId(_ next: String?) {
-        let changed = userId != next
+        let previous = userId
+        let changed = previous != next
         userId = next
         if changed {
+            UserProfileStore.shared.clear()
+            if let previous {
+                // Invalidate pending permission requests synchronously, including listener-only logout.
+                StudyReminders.disable()
+                ProMembership.removeState(forUserId: previous)
+            }
             if let next {
                 Analytics.identify(userId: next)
             } else {
@@ -466,11 +538,11 @@ final class AuthService: NSObject {
             .first { $0.isKeyWindow }
     }
 
-    private static func randomNonceString(length: Int = 32) -> String {
+    private static func randomNonceString(length: Int = 32) throws -> String {
         precondition(length > 0)
         var randomBytes = [UInt8](repeating: 0, count: length)
         let status = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
-        precondition(status == errSecSuccess, "Unable to generate nonce")
+        guard status == errSecSuccess else { throw AuthServiceError.nonceUnavailable }
         let charset: [Character] = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
         return String(randomBytes.map { charset[Int($0) % charset.count] })
     }
@@ -486,6 +558,8 @@ extension AuthService: ASAuthorizationControllerDelegate {
         controller: ASAuthorizationController,
         didCompleteWithAuthorization authorization: ASAuthorization
     ) {
+        guard controller === appleAuthorizationController else { return }
+        appleAuthorizationController = nil
         guard let appleIDCredential = authorization.credential as? ASAuthorizationAppleIDCredential,
               let nonce = currentNonce,
               let appleIDToken = appleIDCredential.identityToken,
@@ -520,6 +594,7 @@ extension AuthService: ASAuthorizationControllerDelegate {
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        guard controller === appleAuthorizationController else { return }
         if let authError = error as? ASAuthorizationError, authError.code == .canceled {
             failAppleRequest(AuthServiceError.canceled)
             return

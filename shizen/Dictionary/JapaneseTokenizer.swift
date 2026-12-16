@@ -567,6 +567,52 @@ extension JapaneseTokenizer {
         }
     }
 
+    /// Clip readings are full pronunciations, including okurigana. Keep them local to
+    /// this occurrence — another clip can pronounce the exact same text differently.
+    static func clipFurigana(
+        for text: String,
+        readings: [(range: NSRange?, reading: String?)]
+    ) -> (annotations: [FuriganaAnnotation], kana: [Range<String.Index>: String]) {
+        var annotations = furiganaAnnotations(for: text)
+        var kana: [Range<String.Index>: String] = [:]
+        for item in readings {
+            guard let span = item.range, let range = Range(span, in: text),
+                  let raw = item.reading,
+                  text[range].unicodeScalars.contains(where: { $0.properties.isIdeographic }),
+                  let reading = normalizedClipReading(raw),
+                  let ruby = alignedRuby(for: text, range: range, reading: reading)
+            else { continue }
+            // A token boundary can cut across a single compound or counter reading.
+            // Never remove the ruby on the other side of that boundary.
+            let overlaps = annotations.filter { $0.range.overlaps(range) }
+            guard overlaps.allSatisfy({ range.lowerBound <= $0.range.lowerBound &&
+                                        $0.range.upperBound <= range.upperBound }) else { continue }
+            kana[range] = reading
+            // Preserve finer local splits when the pronunciations already agree.
+            if overlaps.map(\.reading).joined() == ruby.map(\.reading).joined() { continue }
+            annotations.removeAll { $0.range.overlaps(range) }
+            annotations.append(contentsOf: ruby)
+        }
+        return (annotations.sorted { $0.range.lowerBound < $1.range.lowerBound }, kana)
+    }
+
+    private static func normalizedClipReading(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let kana = trimmed.applyingTransform(.hiraganaToKatakana, reverse: true),
+              kana.unicodeScalars.allSatisfy({ (0x3041...0x3096).contains($0.value) || $0 == "ー" })
+        else { return nil }
+        return kana
+    }
+
+    static func alignedRuby(
+        for text: String, range: Range<String.Index>, reading: String
+    ) -> [FuriganaAnnotation]? {
+        let runs = rubySurfaceRuns(in: range, text: text)
+        guard !runs.isEmpty else { return nil }
+        return alignReadingToKanjiRuns(runs: runs, reading: reading)
+    }
+
     static func furiganaAnnotations(for text: String) -> [FuriganaAnnotation] {
         guard !text.isEmpty else { return [] }
         if mecabInitFailed { return [] }
@@ -906,12 +952,11 @@ extension JapaneseTokenizer {
             guard !piece.isEmpty, !pendingKanji.isEmpty else { return false }
             if pendingKanji.count == 1 {
                 result.append(FuriganaAnnotation(reading: piece, range: pendingKanji[0]))
-            } else if let parts = RubyReadingSplit.confidentKanjiReadingPieces(
-                fullKanjiReading: piece,
-                kanjiCount: pendingKanji.count
-            ), parts.count == pendingKanji.count {
-                for (part, range) in zip(parts, pendingKanji) {
-                    result.append(FuriganaAnnotation(reading: part, range: range))
+            } else if piece.count == pendingKanji.count {
+                // Only one nonempty partition is possible in this case. Avoid
+                // enumerating all partitions of a long clip token otherwise.
+                for (part, range) in zip(piece, pendingKanji) {
+                    result.append(FuriganaAnnotation(reading: String(part), range: range))
                 }
             } else {
                 let merged = pendingKanji.first!.lowerBound..<pendingKanji.last!.upperBound
@@ -921,12 +966,14 @@ extension JapaneseTokenizer {
             return true
         }
 
-        for run in runs {
+        for (index, run) in runs.enumerated() {
             switch run {
             case .kanji(let range):
                 pendingKanji.append(range)
             case .kana(let kana):
-                guard let match = remaining.range(of: kana) else { return nil }
+                // Match the written suffix even when it occurs earlier.
+                let options: String.CompareOptions = index == runs.count - 1 ? [.backwards, .anchored] : []
+                guard let match = remaining.range(of: kana, options: options) else { return nil }
                 if !pendingKanji.isEmpty {
                     let piece = String(remaining[..<match.lowerBound])
                     guard flushPending(with: piece) else { return nil }

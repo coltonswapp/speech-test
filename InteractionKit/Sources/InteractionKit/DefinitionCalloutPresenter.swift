@@ -36,8 +36,16 @@ public final class DefinitionCalloutPresenter {
     private weak var anchorView: UIView?
     private weak var hostingViewController: UIViewController?
     private var lifecycleChild: CalloutLifecycleChild?
+    private let outsideTapMonitor = CalloutOutsideTapMonitor()
+    /// The caller's own dismiss (clears its selection state); nil falls back to `dismiss`.
+    private var onOutsideTap: (() -> Void)?
+    /// Bumped on every present and dismiss, so an outside tap that also landed on a word
+    /// (which re-presented or toggled the callout) can tell and leave it alone.
+    private(set) var generation = 0
 
-    private init() {}
+    private init() {
+        outsideTapMonitor.presenter = self
+    }
 
     public func isShowingCallout(at point: CGPoint, in coordinateView: UIView) -> Bool {
         guard let callout = calloutView, let hostView else { return false }
@@ -52,6 +60,7 @@ public final class DefinitionCalloutPresenter {
         lineFragments: [CGRect],
         in anchorView: UIView,
         gap: CGFloat = 4,
+        onOutsideTap: (() -> Void)? = nil,
         onDetailTapped: @escaping (String) -> Void
     ) {
         present(
@@ -60,6 +69,7 @@ public final class DefinitionCalloutPresenter {
             in: anchorView,
             gap: gap,
             maxWidthFraction: Self.maxWidthFraction,
+            onOutsideTap: onOutsideTap,
             onDetailTapped: onDetailTapped
         ) { existing in
             if let compact = existing as? CompactDefinitionCalloutView {
@@ -72,6 +82,8 @@ public final class DefinitionCalloutPresenter {
 
     /// Larger bubble: headword, reading, dictionary form, part of speech, and a few senses.
     /// `onLongPress` (press and hold on the bubble) gets the surface; nil leaves no gesture.
+    /// `onOutsideTap` runs when a tap lands anywhere outside the bubble; pass the caller's
+    /// own dismiss so its selection state clears too. The bubble is dismissed either way.
     public func presentOrUpdate(
         content: DefinitionCalloutContent,
         surface: String,
@@ -79,6 +91,7 @@ public final class DefinitionCalloutPresenter {
         in anchorView: UIView,
         gap: CGFloat = 4,
         onLongPress: ((String) -> Void)? = nil,
+        onOutsideTap: (() -> Void)? = nil,
         onDetailTapped: @escaping (String) -> Void
     ) {
         var longPress: (() -> Void)?
@@ -91,6 +104,7 @@ public final class DefinitionCalloutPresenter {
             in: anchorView,
             gap: gap,
             maxWidthFraction: Self.richMaxWidthFraction,
+            onOutsideTap: onOutsideTap,
             onDetailTapped: onDetailTapped
         ) { existing in
             if let rich = existing as? RichDefinitionCalloutView {
@@ -112,6 +126,7 @@ public final class DefinitionCalloutPresenter {
         in anchorView: UIView,
         gap: CGFloat,
         maxWidthFraction: CGFloat,
+        onOutsideTap: (() -> Void)?,
         onDetailTapped: @escaping (String) -> Void,
         makeOrReuse: ((any DefinitionCalloutBubble)?) -> any DefinitionCalloutBubble
     ) {
@@ -122,6 +137,9 @@ public final class DefinitionCalloutPresenter {
 
         self.hostView = hostView
         self.anchorView = anchorView
+        self.onOutsideTap = onOutsideTap
+        generation += 1
+        outsideTapMonitor.attach(to: hostView.window)
 
         let previous = calloutView
         let callout = makeOrReuse(previous)
@@ -186,6 +204,9 @@ public final class DefinitionCalloutPresenter {
     }
 
     public func dismiss(animated: Bool) {
+        generation += 1
+        onOutsideTap = nil
+        outsideTapMonitor.detach()
         guard let callout = calloutView else {
             detachLifecycle()
             hostView = nil
@@ -205,6 +226,25 @@ public final class DefinitionCalloutPresenter {
             callout.layer.removeAllAnimations()
             callout.removeFromSuperview()
             detachLifecycle()
+        }
+    }
+
+    // MARK: - Outside tap
+
+    fileprivate var isShowing: Bool { calloutView != nil }
+
+    /// A tap that ended anywhere outside the bubble. Runs on the next turn of the run loop so
+    /// word taps on the same touch go first: if one of them re-presented or dismissed the
+    /// callout (`generation` moved since touch-down), this tap was theirs.
+    fileprivate func handleOutsideTap(generationAtTouchDown: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isShowing, self.generation == generationAtTouchDown else { return }
+            let callout = self.calloutView
+            self.onOutsideTap?()
+            // The caller's dismiss may guard on its own state; make sure the bubble goes.
+            if let callout, self.calloutView === callout {
+                self.dismiss(animated: true)
+            }
         }
     }
 
@@ -329,5 +369,52 @@ public final class DefinitionCalloutPresenter {
         lifecycleChild?.removeFromParent()
         lifecycleChild = nil
         hostingViewController = nil
+    }
+}
+
+
+/// Window-level tap watcher installed while a callout is up. It never cancels or delays
+/// touches, so whatever was tapped (a word, a button, the video) still gets the tap.
+@MainActor
+private final class CalloutOutsideTapMonitor: NSObject, UIGestureRecognizerDelegate {
+    weak var presenter: DefinitionCalloutPresenter?
+    private lazy var tap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        return tap
+    }()
+    private var generationAtTouchDown = 0
+
+    func attach(to window: UIWindow?) {
+        guard let window else { return }
+        guard tap.view !== window else { return }
+        tap.view?.removeGestureRecognizer(tap)
+        window.addGestureRecognizer(tap)
+    }
+
+    func detach() {
+        tap.view?.removeGestureRecognizer(tap)
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, let window = gesture.view, let presenter else { return }
+        if presenter.isShowingCallout(at: gesture.location(in: window), in: window) { return }
+        presenter.handleOutsideTap(generationAtTouchDown: generationAtTouchDown)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let presenter, presenter.isShowing else { return false }
+        generationAtTouchDown = presenter.generation
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 }

@@ -14,6 +14,8 @@ final class DictionarySearchViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
 
     private var results: [JMDictEntry] = []
+    /// Query that produced `results`, so rows can show the gloss it matched.
+    private var resultsQuery = ""
     private var recentSearches: [String] = []
     private var searchTask: Task<Void, Never>?
 
@@ -119,6 +121,7 @@ final class DictionarySearchViewController: UIViewController {
             await MainActor.run {
                 guard let self else { return }
                 self.results = found
+                self.resultsQuery = trimmed
                 self.tableView.reloadData()
             }
         }
@@ -174,7 +177,7 @@ extension DictionarySearchViewController: UITableViewDataSource, UITableViewDele
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: DictionaryResultCell.reuseId, for: indexPath) as! DictionaryResultCell
-        cell.configure(with: results[indexPath.row])
+        cell.configure(with: results[indexPath.row], query: resultsQuery)
         return cell
     }
 
@@ -262,7 +265,7 @@ private final class DictionaryResultCell: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(with entry: JMDictEntry) {
+    func configure(with entry: JMDictEntry, query: String) {
         expressionLabel.text = entry.expression
         let reading = entry.displayReading
         if reading == entry.expression || reading.isEmpty {
@@ -272,13 +275,16 @@ private final class DictionaryResultCell: UITableViewCell {
             readingLabel.text = reading
             readingLabel.isHidden = false
         }
-        // Show first gloss only
-        let gloss = entry.glossary
-            .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: true)
-            .first
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            ?? entry.glossary
-        glossLabel.text = gloss
+        // First gloss only, plus the one an English query matched when it is further in.
+        if let matcher = GlossQueryMatcher(query: query) {
+            glossLabel.text = matcher.displayGloss(forGlossary: entry.glossary)
+        } else {
+            glossLabel.text = entry.glossary
+                .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: true)
+                .first
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                ?? entry.glossary
+        }
     }
 }
 

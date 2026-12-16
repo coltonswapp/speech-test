@@ -3,6 +3,7 @@
   "version": 1,
   "enabledIn": ["xcode"],
   "enabledWhen": "staffAccess",
+  "rememberLastDestination": true,
   "fields": [
     { "key": "agent", "value": "shohei", "visible": false },
     { "key": "qaSource", "sources": ["screen"], "visible": false },

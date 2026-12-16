@@ -6,7 +6,7 @@
 //  screen's spot to the next (and into or out of a chat) instead of popping out and
 //  back in. Screens park her by handing over a placeholder view: `dock(at:)`.
 //
-//  Only listen-first v2 has one (`TutorOnboardingSession.hanaStage`).
+//  The immersion flows have one (`TutorOnboardingSession.hanaStage`).
 //
 
 import UIKit

@@ -52,6 +52,9 @@ class OnboardingViewController: UIViewController {
     /// No way back at all: swipe back and the VoiceOver escape are off too, not just the button.
     var locksOnboardingBack: Bool { false }
     var hidesOnboardingProgress: Bool { false }
+    /// How visible the back button and progress bar are when this step is shown (1 = fully).
+    /// Steps that fade them live (`OnboardingCoordinator.setChromeFade`) report where they are.
+    var onboardingChromeFade: CGFloat { 1 }
     /// The bold-hero paywall's faint grid (`PaywallGridView`) over the page color, under
     /// everything else. Set before the view loads.
     var showsGridUnderlay = false

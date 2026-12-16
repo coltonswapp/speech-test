@@ -5,7 +5,7 @@ enum TempNaturalPreviewDriver {
     static func run(from root: UIViewController) {
         guard let script = ProcessInfo.processInfo.environment["NATURAL_PREVIEW"] else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            let host: UIViewController = ListenFirstOnboardingHostController()
+            let host: UIViewController = ImmersionOnboardingHostController(previewSteps: { ImmersionVerticalOnboarding.makeSteps(session: $0) })
             root.present(host, animated: false)
             var t: Double = 1.0
             for command in script.split(separator: ",") {

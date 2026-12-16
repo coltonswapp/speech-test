@@ -1,0 +1,94 @@
+{
+  "fill" : {
+    "solid" : "display-p3:0.49881,0.73709,0.89191,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "7-dot 3.svg",
+          "name" : "7-dot 3",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              36.18999999999994,
+              -7
+            ]
+          }
+        },
+        {
+          "image-name" : "6-dot-halo 3.svg",
+          "name" : "6-dot-halo 3",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              36.18999999999994,
+              -7
+            ]
+          }
+        },
+        {
+          "image-name" : "5-character 2.png",
+          "name" : "5-character 2",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              34.31,
+              0
+            ]
+          }
+        },
+        {
+          "image-name" : "2-highlight 2.svg",
+          "name" : "2-highlight 2",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              34.31,
+              0
+            ]
+          }
+        },
+        {
+          "blend-mode-specializations" : [
+            {
+              "value" : "overlay"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "darken"
+            },
+            {
+              "appearance" : "tinted",
+              "value" : "lighten"
+            }
+          ],
+          "image-name" : "1-bubble 2.svg",
+          "name" : "1-bubble 2",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              34.31,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}

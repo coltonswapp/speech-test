@@ -12,12 +12,14 @@ import UIKit
 
 final class ImmersionLessonPreviewViewController: DialogueExperimentViewController {
 
-    init(scene: ImmersionContent.PreviewScene) {
+    /// `.nestedPagingHost` for a vertical pager (the swipe-up onboarding): the transcript runs
+    /// edge to edge under the host's top inset, and the host carries the transport bar.
+    init(scene: ImmersionContent.PreviewScene, presentationContext: DialoguePresentationContext = .standalone) {
         let scenario = scene.scenario
         super.init(
             pointTitle: scene.lessonTitle,
             example: Self.withoutInlineQuestions(scenario.example),
-            presentationContext: .standalone,
+            presentationContext: presentationContext,
             scenarioID: scenario.id
         )
         recordsCompletionOnPlaybackFinish = false
@@ -48,6 +50,9 @@ final class ImmersionLessonPreviewViewController: DialogueExperimentViewControll
 
     /// Smaller than the lesson's, so more of the transcript fits on the page.
     override func dialogueSceneImageWidthFraction() -> CGFloat { 0.66 }
+
+    /// The time shows in a pager too (the lesson pager hides it).
+    override func dialogueShowsElapsedTime() -> Bool { true }
 
     /// "0:42", like the clips player (the lesson shows hundredths).
     override func dialogueElapsedText(_ time: TimeInterval) -> String {

@@ -16,8 +16,8 @@ enum ProGate {
         case lessonScene = "lesson_scene"
         case feedLimit = "feed_limit"
         case clip = "clip"
-        /// Profile → Plan: an upgrade the learner asked for, not a gate.
-        case profile = "profile"
+        /// Settings → Shizen Pro, without a plan: an upgrade the learner asked for, not a gate.
+        case settings = "settings"
     }
 
     static var isUnlocked: Bool { ProMembership.hasAccess }

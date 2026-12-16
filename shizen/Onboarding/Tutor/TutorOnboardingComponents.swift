@@ -324,7 +324,7 @@ class TutorStepViewController: OnboardingViewController, UIGestureRecognizerDele
         }
     }
 
-    /// A chat for this flow: listen-first v2 swaps the 🌸 avatars for the moving mascot.
+    /// A chat for this flow: the immersion flows swap the 🌸 avatars for the moving mascot.
     /// If the floating Hana is out when the chat first types, she flies into its slot.
     func makeChat() -> TutorChatView {
         let chat = TutorChatView(timeline: timeline, avatars: session.showsMascot ? .mascot : .emoji)
@@ -341,7 +341,7 @@ class TutorStepViewController: OnboardingViewController, UIGestureRecognizerDele
         return chat
     }
 
-    /// The flow's floating Hana, if it has one (listen-first v2).
+    /// The flow's floating Hana, if it has one (the immersion flows).
     var hanaStage: OnboardingHanaStage? { session.hanaStage }
 
     /// Each time the screen appears. Screens that park the floating Hana override this
@@ -620,7 +620,7 @@ final class TutorChatView: UIView {
         var spokenText: String {
             switch self {
             case .tutorJapanese(let line), .userJapanese(let line): return "\(line.japanese). \(line.english)"
-            case .tutorText(let text), .userText(let text): return text
+            case .tutorText(let text), .userText(let text): return BubbleHighlightMarkup.plain(text)
             }
         }
 
@@ -762,6 +762,12 @@ final class TutorChatView: UIView {
 
     func appendCustom(_ view: UIView) {
         insert(view)
+    }
+
+    /// Appends `view` in Hana's bubble column: past her avatar gutter, stopping where her
+    /// widest bubbles stop, so a card lines up with the lines around it.
+    func appendInBubbleColumn(_ view: UIView) {
+        insert(Self.tutorRow(content: view, avatar: rowAvatar, fillsWidth: true))
     }
 
     /// Appends `views` together and fades them in one after another during a single scroll to the
@@ -1092,17 +1098,28 @@ final class TutorChatView: UIView {
         case none
     }
 
-    static func tutorRow(content: UIView, avatar avatarKind: RowAvatar = .emoji) -> UIView {
+    /// The gap Hana's rows leave on the trailing side; bubbles never grow past it.
+    static let tutorRowTrailingInset: CGFloat = 28
+
+    /// `fillsWidth` stretches `content` to the full bubble column, for cards with no natural width.
+    static func tutorRow(content: UIView, avatar avatarKind: RowAvatar = .emoji, fillsWidth: Bool = false) -> UIView {
         let row = UIView()
         content.translatesAutoresizingMaskIntoConstraints = false
+        // After `content` joins the row, which the constraint needs.
+        let stretch = {
+            guard fillsWidth else { return }
+            content.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -tutorRowTrailingInset)
+                .isActive = true
+        }
         if avatarKind == .none {
             row.addSubview(content)
             NSLayoutConstraint.activate([
                 content.leadingAnchor.constraint(equalTo: row.leadingAnchor),
                 content.topAnchor.constraint(equalTo: row.topAnchor),
                 content.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-                content.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -28),
+                content.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -tutorRowTrailingInset),
             ])
+            stretch()
             return row
         }
         let avatar: UIView
@@ -1130,8 +1147,9 @@ final class TutorChatView: UIView {
             content.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 8),
             content.topAnchor.constraint(equalTo: row.topAnchor),
             content.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            content.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -28),
+            content.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -tutorRowTrailingInset),
         ])
+        stretch()
         return row
     }
 

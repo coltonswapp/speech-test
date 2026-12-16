@@ -64,6 +64,15 @@ final class OnboardingContainerViewController: UIViewController {
         progressView.isHidden = hidden
     }
 
+    /// Fades the back button and progress bar together, for a step page that wants the whole
+    /// screen. 1 shows them; below half, the back button stops taking taps.
+    func setChromeFade(_ alpha: CGFloat) {
+        let alpha = min(1, max(0, alpha))
+        backButton.alpha = alpha
+        progressView.alpha = alpha
+        backButton.isUserInteractionEnabled = alpha > 0.5
+    }
+
     func setProgress(_ progress: Float) {
         progressView.setProgress(min(1, max(0, progress)), animated: true)
     }

@@ -177,6 +177,14 @@ final class OnboardingSummaryCard: UIControl {
         didSet { titleLabel.text = text }
     }
 
+    /// A quieter second line under the title; hidden when nil.
+    var detail: String? {
+        didSet {
+            detailLabel.text = detail
+            detailLabel.isHidden = detail == nil
+        }
+    }
+
     var isChosen: Bool = false {
         didSet { applyChrome() }
     }
@@ -191,16 +199,31 @@ final class OnboardingSummaryCard: UIControl {
         return label
     }()
 
+    private let detailLabel: UILabel = {
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 15, weight: .regular)
+        label.textColor = .secondaryLabel
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.isHidden = true
+        return label
+    }()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         layer.cornerRadius = 16
-        addSubview(titleLabel)
+        let labels = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        labels.axis = .vertical
+        labels.spacing = 3
+        labels.isUserInteractionEnabled = false
+        labels.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(labels)
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 18),
-            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18),
+            labels.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            labels.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            labels.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+            labels.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -18),
             heightAnchor.constraint(greaterThanOrEqualToConstant: OnboardingOptionCell.preferredHeight),
         ])
         applyChrome()

@@ -154,6 +154,8 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
     /// doesn't also drop the learner into review of the scene they just left.
     private var suppressViewLessonOnSheetDismiss = false
     private var nextSceneButtonEndsLesson = false
+    /// Pending one-time feature tip; cancelled on page change or disappear.
+    private var pendingFeatureTipWork: DispatchWorkItem?
 
     /// Hardcore on: live meters only until a playback finishes, then the
     /// learner's chosen transcript mode.
@@ -331,6 +333,7 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
         super.viewWillDisappear(animated)
         // Hand the back swipes to whatever is pushed on top or revealed.
         setBackSwipeGesturesEnabled(true)
+        cancelFeatureTips()
         guard hasLoadedLessonContent else { return }
         dialogueViewController.stopHostedPlaybackIfDisappearing()
         quizViewController?.stopEvidencePlayback()
@@ -350,6 +353,7 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
         applyScrollLayoutIfNeeded()
         updateScrollEdgeInteractionsForActivePage()
         applyPageTransitionProgress(currentPageTransitionProgress())
+        scheduleFeatureTipsForActivePage()
     }
 
     override func viewDidLayoutSubviews() {
@@ -477,6 +481,7 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
                 self.dialogueViewController.applyNestedPagingTransportProgress(0)
             }
             self.bringPageChromeToFront()
+            self.scheduleFeatureTipsForActivePage()
         }
     }
 
@@ -1238,6 +1243,9 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
             existing.onPlaybackFinished = { [weak self] in
                 self?.handleDialoguePlaybackFinished()
             }
+            existing.onPlaybackPhaseChanged = { [weak self] phase in
+                self?.handleDialoguePlaybackPhaseChanged(phase)
+            }
             existing.onTranscriptRevealRequested = { [weak self] in
                 self?.revealHardcoreTranscript()
             }
@@ -1278,6 +1286,9 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
         dialogue.usesStudyTranscriptContrast = sessionMode == .viewLesson
         dialogue.onPlaybackFinished = { [weak self] in
             self?.handleDialoguePlaybackFinished()
+        }
+        dialogue.onPlaybackPhaseChanged = { [weak self] phase in
+            self?.handleDialoguePlaybackPhaseChanged(phase)
         }
         dialogue.onTranscriptRevealRequested = { [weak self] in
             self?.revealHardcoreTranscript()
@@ -1686,6 +1697,8 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
         refreshHandoffCoordinatorInnerScrollViews()
         refreshNavigationBarItems()
         applyPageTransitionProgress(currentPageTransitionProgress())
+        // The down chevron just appeared: offer the one-time "more below" tip.
+        scheduleFeatureTipsForActivePage()
     }
 
     /// Flipping straight to text the instant audio ends is jarring; a pill
@@ -2686,6 +2699,8 @@ final class DialogueNestedPagingExperimentViewController: UIViewController {
             self.updateScrollEdgeInteractionsForActivePage()
             let transportProgress: CGFloat = page == 0 ? 0 : 1
             self.dialogueViewController.applyNestedPagingTransportProgress(transportProgress, animated: true)
+            self.cancelFeatureTips()
+            self.scheduleFeatureTipsForActivePage()
         }
         handoffCoordinator = coordinator
     }
@@ -2711,5 +2726,118 @@ extension DialogueNestedPagingExperimentViewController: UISheetPresentationContr
 extension DialogueNestedPagingExperimentViewController: FeedbackContextProvider {
     func feedbackValues() -> FeedbackValues {
         contentQAFeedbackValues()
+    }
+}
+
+// MARK: - One-time feature tips
+
+extension DialogueNestedPagingExperimentViewController {
+
+    /// Dialogue page only: Listen (before the first full listen), then the down chevron
+    /// once the next page unlocks, then Swipe to inspect. One tip at a time, each once ever.
+    fileprivate func scheduleFeatureTipsForActivePage(attempt: Int = 0) {
+        pendingFeatureTipWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.showFeatureTipForActivePage() == .retry, attempt < 3 {
+                self.scheduleFeatureTipsForActivePage(attempt: attempt + 1)
+            }
+        }
+        pendingFeatureTipWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.6 : 0.8), execute: work)
+    }
+
+    fileprivate func cancelFeatureTips() {
+        pendingFeatureTipWork?.cancel()
+        pendingFeatureTipWork = nil
+        TipManager.shared.dismissAllActiveTips()
+    }
+
+    private enum FeatureTipOutcome { case shown, none, retry }
+
+    private func showFeatureTipForActivePage() -> FeatureTipOutcome {
+        guard hasLoadedLessonContent, view.window != nil, presentedViewController == nil,
+              !TipManager.shared.isShowingAnyTip,
+              !outerScrollView.isDragging, !outerScrollView.isDecelerating
+        else { return .none }
+        guard activePageIndex == 0 else { return .none }
+        let manager = TipManager.shared
+        guard let dialogue = dialogueViewController,
+              dialogue.dialoguePlaybackPhase != .playing else { return .none }
+
+        let wantsListenTip = sessionMode == .attempt && authoredHasQuiz && !hasFinishedListeningThisVisit
+        if wantsListenTip, manager.shouldShowTip(FeatureTips.listen) {
+            let shown = manager.showTipOnce(
+                FeatureTips.listen,
+                sourceView: dialogue.dialoguePlayButtonTipAnchor,
+                in: self,
+                arrowEdge: .top,
+                offset: CGPoint(x: 0, y: -10)
+            )
+            // Play can still be hidden behind the audio spinner: try again shortly.
+            return shown ? .shown : .retry
+        }
+
+        // Quiz / highlights unlocked: point at the down chevron. It springs in after
+        // the listen finishes, so retry until it has settled.
+        if pageCount > 1, manager.shouldShowTip(FeatureTips.pageDown) {
+            guard firstSeamChevron.alpha > 0.9, !firstSeamPointsUp else { return .retry }
+            let shown = manager.showTipOnce(
+                FeatureTips.pageDown,
+                sourceView: firstSeamChevron,
+                in: self,
+                arrowEdge: .top,
+                offset: CGPoint(x: 0, y: -8)
+            )
+            return shown ? .shown : .retry
+        }
+
+        if manager.shouldShowTip(FeatureTips.swipeToInspect),
+           let placement = swipeTipPlacement(in: dialogue) {
+            let shown = manager.showTipOnce(
+                FeatureTips.swipeToInspect,
+                sourceView: placement.line,
+                in: self,
+                arrowEdge: placement.edge,
+                offset: CGPoint(x: 0, y: placement.edge == .top ? -8 : 8)
+            )
+            return shown ? .shown : .none
+        }
+        return .none
+    }
+
+    /// Rough tip height (icon, title, two-line message, arrow) plus breathing room.
+    private static let swipeTipClearance: CGFloat = 120
+
+    /// First line bubble that's fully on screen (below the top bars, above the
+    /// transport) with room for the tip below it (preferred) or above it.
+    private func swipeTipPlacement(
+        in dialogue: DialogueExperimentViewController
+    ) -> (line: UIView, edge: TipArrowEdge)? {
+        let top = view.safeAreaInsets.top
+        let transport = dialogue.dialogueTransportBarView
+        var bottom = view.bounds.height - view.safeAreaInsets.bottom
+        if transport.window != nil, !transport.isHidden {
+            bottom = min(bottom, transport.convert(transport.bounds, to: view).minY)
+        }
+        for line in dialogue.dialogueBubbleSwipeContainers where line.window != nil && !line.isHidden {
+            let frame = line.convert(line.bounds, to: view)
+            guard frame.minY >= top, frame.maxY <= bottom - 4 else { continue }
+            if bottom - frame.maxY >= Self.swipeTipClearance { return (line, .bottom) }
+            if frame.minY - top >= Self.swipeTipClearance { return (line, .top) }
+        }
+        return nil
+    }
+
+    /// First pause is a calm moment with the transcript settled: offer Swipe to inspect.
+    fileprivate func handleDialoguePlaybackPhaseChanged(_ phase: DialoguePlaybackPhase) {
+        switch phase {
+        case .playing:
+            pendingFeatureTipWork?.cancel()
+        case .paused:
+            scheduleFeatureTipsForActivePage()
+        default:
+            break
+        }
     }
 }

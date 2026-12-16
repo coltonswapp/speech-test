@@ -15,6 +15,10 @@ final class OnboardingContainerViewController: UIViewController {
     private let containerView = UIView()
     private var progressLeadingToBack: NSLayoutConstraint!
     private var progressLeadingToEdge: NSLayoutConstraint!
+    /// The centered column steps live in. Equal to the view in compact width; capped at
+    /// `ContentColumn.onboardingWidth` in regular width (iPad, wide split view).
+    private let columnGuide = UILayoutGuide()
+    private var columnWidthCap: NSLayoutConstraint!
 
     init(navigationController: UINavigationController) {
         self.onboardingNavigationController = navigationController
@@ -30,6 +34,10 @@ final class OnboardingContainerViewController: UIViewController {
         view.backgroundColor = ExperimentPalette.pageBackground
         setupUI()
         embedChildNavigation()
+        updateColumnCap()
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _: UITraitCollection) in
+            self.updateColumnCap()
+        }
         view.bringSubviewToFront(backButton)
         #if DEBUG
         view.bringSubviewToFront(debugSkipButton)
@@ -56,6 +64,15 @@ final class OnboardingContainerViewController: UIViewController {
         progressView.isHidden = hidden
     }
 
+    /// Fades the back button and progress bar together, for a step page that wants the whole
+    /// screen. 1 shows them; below half, the back button stops taking taps.
+    func setChromeFade(_ alpha: CGFloat) {
+        let alpha = min(1, max(0, alpha))
+        backButton.alpha = alpha
+        progressView.alpha = alpha
+        backButton.isUserInteractionEnabled = alpha > 0.5
+    }
+
     func setProgress(_ progress: Float) {
         progressView.setProgress(min(1, max(0, progress)), animated: true)
     }
@@ -77,14 +94,27 @@ final class OnboardingContainerViewController: UIViewController {
         view.addSubview(progressView)
 
         let guide = view.safeAreaLayoutGuide
+        view.addLayoutGuide(columnGuide)
+        let columnFill = columnGuide.widthAnchor.constraint(equalTo: view.widthAnchor)
+        columnFill.priority = .required - 1
+        columnWidthCap = columnGuide.widthAnchor.constraint(lessThanOrEqualToConstant: ContentColumn.onboardingWidth)
+        NSLayoutConstraint.activate([
+            columnGuide.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            columnGuide.topAnchor.constraint(equalTo: view.topAnchor),
+            columnGuide.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            columnGuide.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor),
+            columnFill,
+        ])
+
         progressLeadingToBack = progressView.leadingAnchor.constraint(
             equalTo: backButton.trailingAnchor,
             constant: 12
         )
         progressLeadingToEdge = progressView.leadingAnchor.constraint(
-            equalTo: guide.leadingAnchor,
+            equalTo: columnGuide.leadingAnchor,
             constant: 20
         )
+        progressLeadingToEdge.priority = .required - 1
         progressLeadingToEdge.isActive = false
 
         NSLayoutConstraint.activate([
@@ -94,12 +124,20 @@ final class OnboardingContainerViewController: UIViewController {
             containerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             backButton.topAnchor.constraint(equalTo: guide.topAnchor, constant: 8),
-            backButton.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            backButton.leadingAnchor.constraint(greaterThanOrEqualTo: guide.leadingAnchor, constant: 16),
+            progressView.leadingAnchor.constraint(greaterThanOrEqualTo: guide.leadingAnchor, constant: 20),
 
             progressLeadingToBack,
             progressView.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 6),
         ])
+
+        let backLeadingToColumn = backButton.leadingAnchor.constraint(
+            equalTo: columnGuide.leadingAnchor,
+            constant: 16
+        )
+        backLeadingToColumn.priority = .required - 1
+        backLeadingToColumn.isActive = true
 
         #if DEBUG
         debugSkipButton.setSymbol("forward.end.fill", tintColor: .systemOrange)
@@ -108,11 +146,25 @@ final class OnboardingContainerViewController: UIViewController {
         view.addSubview(debugSkipButton)
         NSLayoutConstraint.activate([
             debugSkipButton.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-            debugSkipButton.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+            debugSkipButton.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor, constant: -16),
             progressView.trailingAnchor.constraint(equalTo: debugSkipButton.leadingAnchor, constant: -12),
         ])
+        let debugTrailingToColumn = debugSkipButton.trailingAnchor.constraint(
+            equalTo: columnGuide.trailingAnchor,
+            constant: -16
+        )
+        debugTrailingToColumn.priority = .required - 1
+        debugTrailingToColumn.isActive = true
         #else
-        progressView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20).isActive = true
+        let progressTrailingToColumn = progressView.trailingAnchor.constraint(
+            equalTo: columnGuide.trailingAnchor,
+            constant: -20
+        )
+        progressTrailingToColumn.priority = .required - 1
+        NSLayoutConstraint.activate([
+            progressTrailingToColumn,
+            progressView.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor, constant: -20),
+        ])
         #endif
 
         let backHidden = backButton.isHidden
@@ -135,11 +187,17 @@ final class OnboardingContainerViewController: UIViewController {
         containerView.addSubview(onboardingNavigationController.view)
         NSLayoutConstraint.activate([
             onboardingNavigationController.view.topAnchor.constraint(equalTo: containerView.topAnchor),
-            onboardingNavigationController.view.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            onboardingNavigationController.view.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            onboardingNavigationController.view.leadingAnchor.constraint(equalTo: columnGuide.leadingAnchor),
+            onboardingNavigationController.view.trailingAnchor.constraint(equalTo: columnGuide.trailingAnchor),
             onboardingNavigationController.view.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
         ])
         onboardingNavigationController.didMove(toParent: self)
+    }
+
+    /// Regular width caps the column; compact fills the view. Steps, the back button and
+    /// the progress bar all follow `columnGuide`, so one switch moves them together.
+    private func updateColumnCap() {
+        columnWidthCap.isActive = traitCollection.horizontalSizeClass == .regular
     }
 
     @objc private func backTapped() {

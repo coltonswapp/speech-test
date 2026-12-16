@@ -2,7 +2,7 @@
 //  PracticeHomeViewController.swift
 //  shizen
 //
-//  Practice tab: Daily Dialogue habit card + live vocabulary folders.
+//  Practice tab: Daily Review habit card + live vocabulary folders.
 //
 
 import UIKit
@@ -13,19 +13,20 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
 
     private let scrollView = ControlCancellingScrollView()
     private let contentStack = UIStackView()
-    private let dailyDialogueCard = DailyDialogueCardView()
+    private let dailyReviewCard = DailyHabitCardView()
     private let decksStack = UIStackView()
     private let stacksSubtitleLabel = UILabel()
-    private let progressStore = DialogueProgressStore.shared
 
     private static let horizontalInset: CGFloat = 16
+    /// Today's session count when this screen was left; a rise on return means a session just ended.
+    private var sessionsWhenLeft: Int?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = ExperimentPalette.pageBackground
         configureScrollView()
-        configureDailyDialogueSection()
+        configureDailyReviewSection()
         configureStacksSection()
         layoutViews()
         refreshPracticeContent()
@@ -38,8 +39,14 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
         )
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(refreshDailyDialogueCard),
-            name: DialogueProgressStore.didChange,
+            selector: #selector(refreshPracticeContent),
+            name: VocabReviewStore.didChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(refreshPracticeContent),
+            name: VocabReviewSettings.didChange,
             object: nil
         )
 
@@ -54,8 +61,35 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        progressStore.reload()
         refreshPracticeContent()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        playRippleIfSessionFinished()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        sessionsWhenLeft = Self.todaySessions()
+    }
+
+    private static func todaySessions() -> Int {
+        VocabReviewStore.shared.sessionsPerDay[VocabReviewStore.dayKey(for: Date())] ?? 0
+    }
+
+    /// Ripples the Daily Review grid from today's square after returning from a session
+    /// that counted toward it. The baseline is taken on leaving, so launch and late
+    /// Firestore loads never ripple.
+    private func playRippleIfSessionFinished() {
+        let today = VocabReviewStore.dayKey(for: Date())
+        guard let previous = sessionsWhenLeft else { return }
+        sessionsWhenLeft = nil
+        guard Self.todaySessions() > previous else { return }
+        // Let the pop transition settle so the ripple reads as its own moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.dailyReviewCard.playGridRipple(from: today)
+        }
     }
 
     // MARK: - Layout
@@ -70,12 +104,12 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
         scrollView.addSubview(contentStack)
     }
 
-    private func configureDailyDialogueSection() {
-        dailyDialogueCard.translatesAutoresizingMaskIntoConstraints = false
-        dailyDialogueCard.onStartTapped = { [weak self] in
-            self?.startTodaysDialogue()
+    private func configureDailyReviewSection() {
+        dailyReviewCard.translatesAutoresizingMaskIntoConstraints = false
+        dailyReviewCard.onStartTapped = { [weak self] in
+            self?.startReview()
         }
-        contentStack.addArrangedSubview(dailyDialogueCard)
+        contentStack.addArrangedSubview(dailyReviewCard)
     }
 
     private func configureStacksSection() {
@@ -119,7 +153,7 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
         let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
         stack.axis = .vertical
         stack.spacing = 4
-        // Match the leading edge of content inside the Daily Dialogue card (18pt inset).
+        // Match the leading edge of content inside the Daily Review card (18pt inset).
         stack.isLayoutMarginsRelativeArrangement = true
         stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 0)
         return stack
@@ -128,19 +162,57 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
     // MARK: - Data
 
     @objc private func refreshPracticeContent() {
-        refreshDailyDialogueCard()
+        refreshDailyReviewCard()
         reloadDeckCards()
     }
 
-    @objc private func refreshDailyDialogueCard() {
-        let dayKeys = DialogueProgressGridSupport.recentDayKeys(calendar: progressStore.progressCalendar)
-        dailyDialogueCard.configure(
-            dayKeys: dayKeys,
-            completedCounts: DialogueProgressGridSupport.completedCounts(
-                for: dayKeys,
-                progressStore: progressStore
-            )
+    private func refreshDailyReviewCard() {
+        let store = VocabReviewStore.shared
+        let dayKeys = DialogueProgressGridSupport.recentDayKeys(
+            calendar: DialogueProgressStore.shared.progressCalendar
         )
+        // Opacity follows sessions that day (review, folder or practice); 5+ is full.
+        // Days from before session counts existed, or a session still in progress, show as one.
+        let counts = Dictionary(uniqueKeysWithValues: dayKeys.map { key in
+            let sessions = store.sessionsPerDay[key] ?? 0
+            let reviewed = store.reviewedPerDay[key] ?? 0
+            return (key, max(sessions, reviewed > 0 ? 1 : 0))
+        })
+        dailyReviewCard.configure(dayKeys: dayKeys, completedCounts: counts)
+
+        let hasWords = SavedVocabularyStore.shared.folders().contains { !$0.items.isEmpty }
+        let summary = store.summary()
+        if !hasWords {
+            dailyReviewCard.configure(
+                title: "Daily Review",
+                subtitle: "Save words from lessons and clips, then come back each day to keep them fresh.",
+                buttonTitle: "Start",
+                buttonEnabled: false
+            )
+        } else if summary.total > 0 {
+            var parts: [String] = []
+            if summary.due > 0 { parts.append("\(summary.due) due") }
+            if summary.newAvailable > 0 { parts.append("\(summary.newAvailable) new") }
+            dailyReviewCard.configure(
+                title: "Daily Review",
+                subtitle: parts.joined(separator: " · ") + ". A few minutes a day keeps your words fresh.",
+                buttonTitle: "Start",
+                buttonEnabled: true
+            )
+        } else {
+            // Caught up: the button offers ungraded practice on learned words instead.
+            dailyReviewCard.configure(
+                title: "Daily Review",
+                subtitle: "All caught up. Next review \(Self.nextReviewText(summary.nextDue)).",
+                buttonTitle: "Practice",
+                buttonEnabled: !store.practiceSession().isEmpty
+            )
+        }
+    }
+
+    private static func nextReviewText(_ date: Date?) -> String {
+        guard let date, !Calendar.current.isDateInTomorrow(date) else { return "tomorrow" }
+        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
     private func reloadDeckCards() {
@@ -182,13 +254,14 @@ final class PracticeHomeViewController: UIViewController, MainTabScrollable {
 
     // MARK: - Navigation
 
-    private func startTodaysDialogue() {
-        let dialogue = DialogueNestedPagingExperimentViewController(
-            collectionID: DialogueScenarioCollectionCatalog.trainStationID,
-            prefersNextIncompleteScenario: true
+    private func startReview() {
+        let caughtUp = VocabReviewStore.shared.summary().total == 0
+        navigationController?.pushViewController(
+            caughtUp
+                ? FlashcardExperimentViewController(title: "Practice", mode: .practice())
+                : FlashcardExperimentViewController(title: "Review", mode: .daily),
+            animated: true
         )
-        dialogue.analytics.source = "home"
-        navigationController?.pushViewController(dialogue, animated: true)
     }
 
     private func openFolder(id: String) {
@@ -223,8 +296,7 @@ private final class ControlCancellingScrollView: UIScrollView {
 
 // MARK: - Deck preview card
 
-/// Home-row deck: mini layered flashcard stack + title/subtitle. Tap opens a
-/// real swipe session (placeholder wiring → `FlashcardExperimentViewController`).
+/// Home-row deck: mini layered flashcard stack + title/subtitle. Opens the folder's word list.
 private final class PracticeDeckPreviewCardView: UIControl {
 
     var onTapped: (() -> Void)?
@@ -301,7 +373,7 @@ private final class PracticeDeckPreviewCardView: UIControl {
             cardView.trailingAnchor.constraint(equalTo: trailingAnchor),
             cardView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            // 18pt leading matches the Stacks header and Daily Dialogue card content.
+            // 18pt leading matches the Stacks header and Daily Review card content.
             row.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 12),
             row.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 18),
             row.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -18),

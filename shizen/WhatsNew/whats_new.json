@@ -1,0 +1,23 @@
+{
+  "_comment": "Per-feature changelog. Key each release by feature version (1.0 or 2026.4). Items with placeholder: true are Debug-only: Release will not present What's New while every item for the current feature is still a placeholder. Replace the 1.0 PLACEHOLDER copy before shipping.",
+  "releases": [
+    {
+      "version": "1.0",
+      "items": [
+        {
+          "symbol": "sparkles",
+          "title": "PLACEHOLDER: First highlight",
+          "body": "PLACEHOLDER: Replace this copy before shipping. Release builds will not show What's New while these items are still marked placeholder.",
+          "placeholder": true
+        },
+        {
+          "symbol": "bubble.left.and.bubble.right",
+          "title": "PLACEHOLDER: Second highlight",
+          "body": "PLACEHOLDER: A short line about what changed in this feature version.",
+          "placeholder": true
+        }
+      ]
+    }
+  ],
+  "reviewQuotes": []
+}

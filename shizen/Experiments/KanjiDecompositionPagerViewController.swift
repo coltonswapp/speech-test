@@ -27,24 +27,57 @@ final class KanjiDecompositionPagerViewController: ExperimentSlideshowViewContro
     private var introPartLabel = KanjiDecompositionPartLabelStore.nextPartLabel()
     /// Session-only override for the final gloss on the last slide.
     private var definitionOverride: String?
+    /// Set when stepping through a pasted word list.
+    private let batch: KanjiDecompositionBatch?
+    private var isSavingForBatch = false
+    private lazy var saveNextButton: UIBarButtonItem = {
+        let button = UIBarButtonItem(
+            title: batch?.isLast == true ? "Save & Finish" : "Save & Next",
+            style: .done,
+            target: self,
+            action: #selector(saveAndAdvance)
+        )
+        button.menu = UIMenu(children: [
+            UIAction(title: "Skip this word", image: UIImage(systemName: "forward")) { [weak self] _ in
+                self?.advanceBatch()
+            },
+        ])
+        return button
+    }()
 
     override var recommendedHashtags: [String] { ExperimentHashtags.kanji }
 
     init(word: KanjiDecompositionWord) {
         self.word = word
+        self.batch = nil
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    /// Opens the batch's current word, with its pasted English on the final slide.
+    init(batch: KanjiDecompositionBatch) {
+        self.word = batch.current.word
+        self.batch = batch
+        self.definitionOverride = batch.current.definition
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
-        title = word.expression
+        title = batch.map { "\(word.expression) · \($0.progressLabel)" } ?? word.expression
         formatControl.selectedSegmentIndex = KanjiDecompositionSlideshowFormat.allCases.firstIndex(of: format) ?? 0
         formatControl.accessibilityLabel = "Slideshow format"
         formatControl.addAction(UIAction { [weak self] _ in
             self?.formatControlChanged()
         }, for: .valueChanged)
         super.viewDidLoad()
+        restoreExportButton()
+    }
+
+    override func restoreExportButton() {
+        super.restoreExportButton()
+        guard batch != nil, let exportBarButton else { return }
+        navigationItem.rightBarButtonItems = [saveNextButton, exportBarButton]
     }
 
     override func supplementaryPreviewControl() -> UIView? {
@@ -73,6 +106,46 @@ final class KanjiDecompositionPagerViewController: ExperimentSlideshowViewContro
 
     override func slideshowDidSaveAllPhotos() {
         KanjiDecompositionPartLabelStore.recordExport(from: introPartLabel)
+        if isSavingForBatch {
+            isSavingForBatch = false
+            advanceBatch()
+        }
+    }
+
+    override func slideshowDidFailToSavePhotos() {
+        isSavingForBatch = false
+    }
+
+    // MARK: - Batch
+
+    @objc private func saveAndAdvance() {
+        guard !isSavingForBatch else { return }
+        if isPositioningBadges {
+            endBadgePositioning()
+        }
+        isSavingForBatch = true
+        exportAllSlides()
+    }
+
+    /// Swaps this pager for the next word's (so Back still returns to the list),
+    /// or pops back to the list after the last word.
+    private func advanceBatch() {
+        guard let batch, let navigationController else { return }
+        guard let next = batch.next() else {
+            navigationController.popViewController(animated: true)
+            let alert = UIAlertController(
+                title: "Batch done",
+                message: "Went through all \(batch.items.count) words.",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            navigationController.present(alert, animated: true)
+            return
+        }
+        var stack = navigationController.viewControllers
+        stack.removeLast()
+        stack.append(KanjiDecompositionPagerViewController(batch: next))
+        navigationController.setViewControllers(stack, animated: true)
     }
 
     private func formatControlChanged() {

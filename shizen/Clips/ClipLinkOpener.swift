@@ -166,10 +166,18 @@ enum ClipLinkOpener {
         }
     }
 
-    private static func player(clipID: String, preview: ClipSummary?) -> ClipPlayerViewController {
-        let player = ClipPlayerViewController(clipID: clipID, preview: preview)
-        player.analyticsSource = ClipAnalytics.deepLink
-        return player
+    /// Without Pro, only the free clip of the week plays; opening it here spends the allowance.
+    private static func player(clipID: String, preview: ClipSummary?) -> UIViewController {
+        let makePlayer = {
+            let player = ClipPlayerViewController(clipID: clipID, preview: preview)
+            player.analyticsSource = ClipAnalytics.deepLink
+            return player
+        }
+        guard FreeClipAllowance.canPlay(clipID) else {
+            return ProLockedClipViewController(makeContent: makePlayer)
+        }
+        FreeClipAllowance.grant(clipID)
+        return makePlayer()
     }
 
     /// A `shizen://` link opened from outside the app: shows the clip full screen
@@ -177,11 +185,14 @@ enum ClipLinkOpener {
     @discardableResult
     static func handleOpenURL(_ url: URL, in window: UIWindow?) -> Bool {
         guard url.scheme?.lowercased() == "shizen", let link = ClipLink(url: url) else { return false }
+        guard let uid = AuthService.shared.userId, ProMembership.canEnterApp else { return true }
         ClipLinkHistory.record(url.absoluteString)
         Task { @MainActor in
             guard let presenter = topViewController(in: window) else { return }
             do {
+                guard AuthService.shared.userId == uid else { return }
                 let screen = try await destination(for: link)
+                guard AuthService.shared.userId == uid, ProMembership.canEnterApp else { return }
                 let nav = UINavigationController(rootViewController: screen)
                 screen.navigationItem.leftBarButtonItem = UIBarButtonItem(
                     systemItem: .close,

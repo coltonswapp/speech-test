@@ -25,9 +25,12 @@ enum ClipThumbnail {
         if let task = inFlight[videoID] { return await task.value }
         let safeID = videoID.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         guard let url = URL(string: "https://i.ytimg.com/vi/\(safeID)/hqdefault.jpg") else { return nil }
-        let task = Task<UIImage?, Never> {
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
-            return UIImage(data: data)
+        // Decoded off the main thread: a JPEG left to decode lazily does so on the
+        // main thread at first draw, which hitches list scrolling as cells appear.
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return nil }
+            return image.preparingForDisplay() ?? image
         }
         inFlight[videoID] = task
         let image = await task.value

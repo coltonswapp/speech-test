@@ -3,7 +3,8 @@
 //  shizen
 //
 //  Picker for the custom paywall variants, with mock-offering knobs (trial
-//  eligibility, currency) so each layout can be checked in every state.
+//  eligibility, currency) so each layout can be checked in every state, and a
+//  switch to load the live RevenueCat offering instead.
 //
 
 import UIKit
@@ -86,10 +87,12 @@ final class PaywallExperimentViewController: UITableViewController {
     }
 
     private enum Section: Int, CaseIterable {
-        case variants, offering
+        case variants, offering, revenueCat
     }
 
     private let provider = MockPaywallProvider()
+    /// Variants load the real RevenueCat offering and make real (sandbox / Test Store) purchases.
+    private var usesLiveOffering = false
     private let cellID = "cell"
 
     init() {
@@ -114,6 +117,7 @@ final class PaywallExperimentViewController: UITableViewController {
         switch Section(rawValue: section)! {
         case .variants: return Variant.allCases.count
         case .offering: return 2
+        case .revenueCat: return 1
         }
     }
 
@@ -121,6 +125,7 @@ final class PaywallExperimentViewController: UITableViewController {
         switch Section(rawValue: section)! {
         case .variants: return "Variants"
         case .offering: return "Mock offering"
+        case .revenueCat: return "RevenueCat"
         }
     }
 
@@ -128,6 +133,10 @@ final class PaywallExperimentViewController: UITableViewController {
         switch Section(rawValue: section)! {
         case .variants: return nil
         case .offering: return "Ineligible users see no trial copy. Impressions so far: \(provider.impressionCount)."
+        case .revenueCat:
+            return SubscriptionService.isConfigured
+                ? "Entitlement \(SubscriptionService.entitlementID): \(ProMembership.state.rawValue)."
+                : "Not configured: add REVENUECAT_API_KEY to Secrets.plist."
         }
     }
 
@@ -169,6 +178,20 @@ final class PaywallExperimentViewController: UITableViewController {
                 cell.accessoryView = segmented
                 content.image = UIImage(systemName: "dollarsign.circle")
             }
+        case .revenueCat:
+            cell.selectionStyle = .none
+            content.text = "Variants use live offering"
+            let toggle = UISwitch()
+            toggle.isOn = usesLiveOffering
+            toggle.isEnabled = SubscriptionService.isConfigured
+            toggle.addAction(UIAction { [weak self, weak toggle] _ in
+                self?.usesLiveOffering = toggle?.isOn ?? false
+            }, for: .valueChanged)
+            cell.accessoryView = toggle
+            content.image = UIImage(systemName: "antenna.radiowaves.left.and.right")
+            if !SubscriptionService.isConfigured {
+                content.textProperties.color = .secondaryLabel
+            }
         }
         cell.contentConfiguration = content
         return cell
@@ -176,13 +199,18 @@ final class PaywallExperimentViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard Section(rawValue: indexPath.section) == .variants else { return }
-        present(Variant.allCases[indexPath.row].makeViewController(provider: provider), animated: true)
+        switch Section(rawValue: indexPath.section)! {
+        case .variants:
+            let provider: PaywallProviding = usesLiveOffering ? PaywallProviders.live() : self.provider
+            present(Variant.allCases[indexPath.row].makeViewController(provider: provider), animated: true)
+        case .offering, .revenueCat:
+            break
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Refresh the impression count in the footer after a paywall closes.
-        tableView.reloadSections(IndexSet(integer: Section.offering.rawValue), with: .none)
+        tableView.reloadSections(IndexSet([Section.offering.rawValue, Section.revenueCat.rawValue]), with: .none)
     }
 }

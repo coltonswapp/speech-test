@@ -6,6 +6,10 @@ enum OnboardingStore {
     private static let lessonStepsFinishedKey = "onboardingLessonStepsFinishedUserIds"
     private static let answersKey = "onboardingAnswers"
 
+    private static func pendingProfileKey(_ uid: String) -> String {
+        "onboardingPendingProfile." + uid
+    }
+
     static var hasCompletedOnboarding: Bool {
         get { UserDefaults.standard.bool(forKey: completedKey) }
         set { UserDefaults.standard.set(newValue, forKey: completedKey) }
@@ -26,6 +30,11 @@ enum OnboardingStore {
             }
             addLessonStepsFinished(uid)
             UserDefaults.standard.set(uid, forKey: completedUserIdKey)
+            // Only completed answers are queued. A later login may belong to another uid.
+            if let data = UserDefaults.standard.data(forKey: answersKey) {
+                UserDefaults.standard.set(data, forKey: pendingProfileKey(uid))
+                clearAnswers()
+            }
         }
     }
 
@@ -63,9 +72,36 @@ enum OnboardingStore {
         UserDefaults.standard.set(data, forKey: answersKey)
     }
 
-    static func loadAnswers() -> PersistedOnboardingAnswers? {
-        guard let data = UserDefaults.standard.data(forKey: answersKey) else { return nil }
+    static func pendingProfile(for uid: String) -> PersistedOnboardingAnswers? {
+        guard AuthService.shared.userId == uid else { return nil }
+        let defaults = UserDefaults.standard
+        // Pick up an unflushed completion saved by an earlier build.
+        if isCompletedForCurrentUser, let legacy = defaults.data(forKey: answersKey),
+           defaults.data(forKey: pendingProfileKey(uid)) == nil {
+            defaults.set(legacy, forKey: pendingProfileKey(uid))
+            clearAnswers()
+        }
+        guard let data = defaults.data(forKey: pendingProfileKey(uid)) else { return nil }
         return try? JSONDecoder().decode(PersistedOnboardingAnswers.self, from: data)
+    }
+
+    static func clearPendingProfile(for uid: String) {
+        UserDefaults.standard.removeObject(forKey: pendingProfileKey(uid))
+    }
+
+    /// Forgets a deleted account on this device, so a later sign-up gets the full onboarding.
+    static func forgetUser(_ uid: String) {
+        clearPendingProfile(for: uid)
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: completedUserIdKey) == uid {
+            defaults.removeObject(forKey: completedUserIdKey)
+            hasCompletedOnboarding = false
+        }
+        let finished = lessonStepsFinishedUserIds
+        if finished.contains(uid) {
+            defaults.set(finished.filter { $0 != uid }, forKey: lessonStepsFinishedKey)
+        }
+        clearAnswers()
     }
 
     /// Removes the answer buffer. Leaves `hasCompletedOnboarding` in place.

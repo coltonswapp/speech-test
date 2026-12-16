@@ -2,7 +2,8 @@
 //  UserProfileViewController.swift
 //  shizen
 //
-//  Signed-in account: identity, progress stats, plan, and log out.
+//  Signed-in account: identity, Dialogue level, progress stats, log out, and account deletion.
+//  The plan, Clip Level, Saved Clips, and New Cards per Day live one level up, in Settings.
 //
 
 import UIKit
@@ -13,30 +14,28 @@ final class UserProfileViewController: UIViewController {
         case account
         case progress
         case levels
-        case library
-        case membership
         case logOut
+        case deleteAccount
         case hana
 
         var title: String? {
             switch self {
             case .account: return "Account"
             case .progress: return "Progress"
-            case .levels: return "Levels"
-            case .library: return "Library"
-            case .membership: return "Membership"
-            case .logOut, .hana: return nil
+            case .levels: return "Listening Levels"
+            case .logOut, .deleteAccount, .hana: return nil
             }
         }
     }
 
     private nonisolated enum Item: Hashable, Sendable {
         case identity(title: String, subtitle: String)
+        /// The Dialogue tab's lesson track (N5–N3). Tap to change it.
+        case dialogueLevel(title: String)
         case stats(stars: Int, scenes: Int, days: Int?)
         case level(Int, completed: Int, total: Int, stars: Int)
-        case savedClips(count: Int)
-        case plan(isPro: Bool)
         case logOut
+        case deleteAccount
         case hana
     }
 
@@ -45,6 +44,7 @@ final class UserProfileViewController: UIViewController {
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var deletionOverlay: UIView?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -63,8 +63,8 @@ final class UserProfileViewController: UIViewController {
         )
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(savedClipsDidChange),
-            name: SavedClipStore.didChangeNotification,
+            selector: #selector(dialogueLevelDidChange),
+            name: DialogueLessonTrack.didChangeNotification,
             object: nil
         )
         NotificationCenter.default.addObserver(
@@ -169,6 +169,15 @@ final class UserProfileViewController: UIViewController {
                 accessories: []
             )
 
+        case .dialogueLevel(let title):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Dialogue Level",
+                subtitle: nil,
+                symbolName: "bubble.left.and.bubble.right",
+                accessories: [.label(text: title), .disclosureIndicator()]
+            )
+
         case .stats(let stars, let scenes, let days):
             cell.contentConfiguration = ProfileStatsContentConfiguration(
                 stars: stars,
@@ -188,30 +197,26 @@ final class UserProfileViewController: UIViewController {
             cell.accessories = []
             cell.backgroundConfiguration = UIBackgroundConfiguration.listGroupedCell()
 
-        case .savedClips(let count):
-            SettingsMenuStyle.apply(
-                to: cell,
-                title: "Saved Clips",
-                subtitle: nil,
-                symbolName: "bookmark",
-                accessories: [.label(text: "\(count)"), .disclosureIndicator()]
-            )
-
-        case .plan(let isPro):
-            SettingsMenuStyle.apply(
-                to: cell,
-                title: "Plan",
-                subtitle: isPro ? nil : "Pro is coming soon",
-                symbolName: "crown",
-                accessories: [.label(text: isPro ? "Pro" : "Free")]
-            )
-
         case .logOut:
             SettingsMenuStyle.apply(
                 to: cell,
                 title: "Log Out",
                 subtitle: nil,
                 symbolName: "rectangle.portrait.and.arrow.right",
+                accessories: []
+            )
+            if var content = cell.contentConfiguration as? UIListContentConfiguration {
+                content.textProperties.color = .systemRed
+                content.imageProperties.tintColor = .systemRed
+                cell.contentConfiguration = content
+            }
+
+        case .deleteAccount:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Delete Account",
+                subtitle: nil,
+                symbolName: "trash",
                 accessories: []
             )
             if var content = cell.contentConfiguration as? UIListContentConfiguration {
@@ -232,65 +237,36 @@ final class UserProfileViewController: UIViewController {
         let account = AuthService.shared.account
 
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        let levels = levelItems()
-        let savedClips = SavedClipStore.shared
+        let tracks = ProfileProgressSummary.tracks()
         var sections: [Section] = [.account, .progress]
-        if !levels.isEmpty { sections.append(.levels) }
-        if savedClips.isAvailable { sections.append(.library) }
-        sections += [.membership, .logOut, .hana]
+        if !tracks.isEmpty { sections.append(.levels) }
+        sections += [.logOut, .deleteAccount, .hana]
         snapshot.appendSections(sections)
-        snapshot.appendItems([.identity(title: account.title, subtitle: account.subtitle)], toSection: .account)
+        snapshot.appendItems(
+            [
+                .identity(title: account.title, subtitle: account.subtitle),
+                .dialogueLevel(title: DialogueLessonTrack.current.title),
+            ],
+            toSection: .account
+        )
 
-        let joined = UserProfileStore.shared.profile?.createdAt ?? AuthService.shared.accountCreationDate
-        let scenes = levels.reduce(0) { total, item in
-            guard case .level(_, let completed, _, _) = item else { return total }
-            return total + completed
-        }
+        let stats = ProfileProgressSummary.stats(tracks: tracks)
         snapshot.appendItems([.stats(
-            stars: DialogueProgressStore.shared.totalDisplayedStarCount(),
-            scenes: scenes,
-            days: joined.map { Self.daysSince($0) }
+            stars: stats.stars,
+            scenes: stats.scenesCompleted,
+            days: stats.daysSinceJoining
         )], toSection: .progress)
-        if !levels.isEmpty {
-            snapshot.appendItems(levels, toSection: .levels)
+        if !tracks.isEmpty {
+            snapshot.appendItems(
+                tracks.map { .level($0.level, completed: $0.completed, total: $0.total, stars: $0.stars) },
+                toSection: .levels
+            )
         }
-        if savedClips.isAvailable {
-            snapshot.appendItems([.savedClips(count: savedClips.count)], toSection: .library)
-        }
-        snapshot.appendItems([.plan(isPro: ProMembership.isPro)], toSection: .membership)
         snapshot.appendItems([.logOut], toSection: .logOut)
+        snapshot.appendItems([.deleteAccount], toSection: .deleteAccount)
         snapshot.appendItems([.hana], toSection: .hana)
 
         dataSource.apply(snapshot, animatingDifferences: view.window != nil)
-    }
-
-    /// Uses the cached lesson index only. Tracks with no playable scenes are left out.
-    private func levelItems() -> [Item] {
-        guard let index = ContentCMSClient.cachedDialogueLessonIndex() else { return [] }
-        return DialogueLessonTrack.allCases.compactMap { track in
-            let progress = LessonUnitSectionBuilder.trackProgress(
-                from: index,
-                track: track,
-                progress: DialogueProgressStore.shared
-            )
-            guard progress.totalScenes > 0 else { return nil }
-            return .level(
-                track.rawValue,
-                completed: progress.completedScenes,
-                total: progress.totalScenes,
-                stars: progress.stars
-            )
-        }
-    }
-
-    private static func daysSince(_ date: Date, now: Date = Date()) -> Int {
-        let calendar = Calendar.current
-        let days = calendar.dateComponents(
-            [.day],
-            from: calendar.startOfDay(for: date),
-            to: calendar.startOfDay(for: now)
-        ).day ?? 0
-        return max(days, 0)
     }
 
     // MARK: - Updates
@@ -299,7 +275,7 @@ final class UserProfileViewController: UIViewController {
         applySnapshot()
     }
 
-    @objc private func savedClipsDidChange() {
+    @objc private func dialogueLevelDidChange() {
         applySnapshot()
     }
 
@@ -314,6 +290,30 @@ final class UserProfileViewController: UIViewController {
     private func popIfVisible() {
         guard navigationController?.topViewController === self else { return }
         navigationController?.popViewController(animated: true)
+    }
+
+    // MARK: - Dialogue level
+
+    private func chooseDialogueLevel(sourceView: UIView?) {
+        let current = DialogueLessonTrack.current
+        let sheet = UIAlertController(
+            title: "Dialogue Level",
+            message: "The lessons your Dialogue tab shows.",
+            preferredStyle: .actionSheet
+        )
+        for track in DialogueLessonTrack.allCases {
+            let title = track == current ? "\(track.title) ✓" : track.title
+            sheet.addAction(UIAlertAction(title: title, style: .default) { _ in
+                // `DialogueLessonTrack.didChangeNotification` refreshes the row.
+                DialogueLessonTrack.current = track
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
     }
 
     // MARK: - Log out
@@ -341,12 +341,123 @@ final class UserProfileViewController: UIViewController {
         })
         present(alert, animated: true)
     }
+
+    // MARK: - Delete account
+
+    private func confirmDeleteAccount() {
+        let alert = UIAlertController(
+            title: "Delete your account?",
+            message: "This permanently deletes your account and everything saved to it, including your progress, flashcards, and saved clips. It can’t be undone. You’ll confirm with \(Self.providerName) first.\n\nDeleting your account doesn’t cancel your subscription. To stop being charged, cancel it in your App Store subscriptions.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Manage Subscription", style: .default) { [weak self] _ in
+            self?.openSubscriptionManagement()
+        })
+        alert.addAction(UIAlertAction(title: "Delete Account", style: .destructive) { [weak self] _ in
+            self?.deleteAccount()
+        })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private static var providerName: String {
+        switch AuthService.shared.signInProvider {
+        case .apple: "Apple"
+        case .google: "Google"
+        case nil: "your sign-in"
+        }
+    }
+
+    /// Apple's manage-subscriptions sheet, or the App Store's subscriptions page without RevenueCat.
+    private func openSubscriptionManagement() {
+        Task {
+            do {
+                try await SubscriptionService.showManageSubscriptions()
+            } catch {
+                let alert = UIAlertController(
+                    title: "Couldn't open subscriptions",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                present(alert, animated: true)
+            }
+        }
+    }
+
+    private func deleteAccount() {
+        setDeletionInProgress(true)
+        Task {
+            do {
+                try await AuthService.shared.deleteAccount(presenting: self)
+                setDeletionInProgress(false)
+                popIfVisible()
+            } catch AuthServiceError.canceled {
+                setDeletionInProgress(false)
+            } catch {
+                setDeletionInProgress(false)
+                let failure = UIAlertController(
+                    title: "Couldn’t delete account",
+                    message: error.localizedDescription,
+                    preferredStyle: .alert
+                )
+                failure.addAction(UIAlertAction(title: "OK", style: .default))
+                present(failure, animated: true)
+            }
+        }
+    }
+
+    /// Blocks the screen, back button included, while deletion runs. A subview rather than a
+    /// presented alert, so the Apple or Google sign-in sheet can still present from here.
+    private func setDeletionInProgress(_ inProgress: Bool) {
+        navigationController?.isModalInPresentation = inProgress
+        guard inProgress else {
+            deletionOverlay?.removeFromSuperview()
+            deletionOverlay = nil
+            return
+        }
+        guard deletionOverlay == nil else { return }
+        let host: UIView = navigationController?.view ?? view
+
+        let overlay = UIView()
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.color = .white
+        spinner.startAnimating()
+        let label = UILabel()
+        label.text = "Deleting account…"
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.textColor = .white
+        let stack = UIStackView(arrangedSubviews: [spinner, label])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(stack)
+        overlay.isAccessibilityElement = true
+        overlay.accessibilityLabel = label.text
+        overlay.accessibilityTraits = .updatesFrequently
+
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+        ])
+        deletionOverlay = overlay
+        UIAccessibility.post(notification: .screenChanged, argument: overlay)
+    }
 }
 
 extension UserProfileViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .logOut, .savedClips: true
+        case .dialogueLevel, .logOut, .deleteAccount: true
         default: false
         }
     }
@@ -354,13 +465,12 @@ extension UserProfileViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         switch dataSource.itemIdentifier(for: indexPath) {
+        case .dialogueLevel:
+            chooseDialogueLevel(sourceView: collectionView.cellForItem(at: indexPath))
         case .logOut:
             confirmLogOut()
-        case .savedClips:
-            navigationController?.pushViewController(
-                ClipQueryListViewController(query: .saved),
-                animated: true
-            )
+        case .deleteAccount:
+            confirmDeleteAccount()
         default:
             break
         }

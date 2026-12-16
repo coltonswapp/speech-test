@@ -35,6 +35,10 @@ final class PaywallFeatureCarouselView: UIView {
     private let pageControl = UIPageControl()
     private var autoAdvance: Timer?
     private var currentPage = 0
+    private var hasPeeked = false
+    private var isPeekScheduled = false
+    /// Set once the user swipes or taps the page control; the peek never fights them.
+    private var userHasMoved = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -45,6 +49,7 @@ final class PaywallFeatureCarouselView: UIView {
         pageControl.pageIndicatorTintColor = UIColor.label.withAlphaComponent(0.2)
         pageControl.addAction(UIAction { [weak self] _ in
             guard let self else { return }
+            userHasMoved = true
             stopAutoAdvance()
             scroll(to: pageControl.currentPage, animated: true, trigger: .pageControl)
         }, for: .valueChanged)
@@ -187,6 +192,37 @@ final class PaywallFeatureCarouselView: UIView {
         autoAdvance = nil
     }
 
+    /// Once per carousel: slides part way toward the next card, then springs back, so it's clear
+    /// the cards swipe without moving them for the user. Skipped with Reduce Motion, off page one,
+    /// or once the user has moved the carousel themselves.
+    func peekNextCard(after delay: TimeInterval = 1.0) {
+        guard !hasPeeked, !isPeekScheduled, !UIAccessibility.isReduceMotionEnabled else { return }
+        isPeekScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            isPeekScheduled = false
+            // Not on screen yet (the offering hadn't loaded): a later call can still peek.
+            guard window != nil, carousel.bounds.width > 0 else { return }
+            hasPeeked = true
+            guard !userHasMoved, currentPage == 0 else { return }
+            let distance = min(72, carousel.bounds.width * 0.2)
+            UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                self.carousel.contentOffset.x = distance
+            } completion: { [weak self] _ in
+                guard let self, !userHasMoved else { return }
+                UIView.animate(
+                    springDuration: 0.6,
+                    bounce: 0.3,
+                    initialSpringVelocity: 0,
+                    delay: 0.15,
+                    options: [.allowUserInteraction]
+                ) {
+                    self.carousel.contentOffset.x = 0
+                }
+            }
+        }
+    }
+
     // MARK: Previews
 
     private func makePreview(for feature: PaywallCopy.Feature) -> UIView {
@@ -211,9 +247,12 @@ final class PaywallFeatureCarouselView: UIView {
         return preview
     }
 
+    /// Lesson thumbnails in the asset catalog (`lesson-thumbnails`).
+    private static let lessonThumbnailNames = ["train-station", "at-the-library", "at-the-convenient-store", "asking-directions"]
+
     /// 2×2 grid of bundled lesson thumbnails with an audio-length pill.
     private func makeLessonsPreview() -> UIView {
-        let thumbnails = ListenFirstContent.sceneThumbnails.map { name -> UIView in
+        let thumbnails = Self.lessonThumbnailNames.map { name -> UIView in
             let image = UIImageView(image: LessonThumbnailLoader.bundledImage(named: name, targetPixelSize: 480, variant: .color))
             image.contentMode = .scaleAspectFill
             image.clipsToBounds = true
@@ -469,7 +508,13 @@ final class PaywallFeatureCarouselView: UIView {
 
 extension PaywallFeatureCarouselView: UIScrollViewDelegate {
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        userHasMoved = true
         stopAutoAdvance()
+        // Grabbed mid-peek: hold the cards where they are on screen instead of jumping to the peek's end.
+        if let shown = scrollView.layer.presentation()?.bounds.origin, scrollView.layer.animationKeys()?.isEmpty == false {
+            scrollView.layer.removeAllAnimations()
+            scrollView.contentOffset = shown
+        }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {

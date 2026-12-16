@@ -1,4 +1,5 @@
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 // MARK: - Display Rules
 
@@ -169,6 +170,83 @@ class TipManager {
         UserDefaults.standard.set(Date(), forKey: firstLaunchKey)
     }
 
+    // MARK: - Show once (feature explainers)
+
+    /// Shows `tip` at most once ever. It is marked seen as soon as it appears, so
+    /// leaving the screen without dismissing doesn't bring it back. Never stacks:
+    /// returns false when another tip is on screen, the anchor isn't visible, or
+    /// the host is in onboarding. Dismissed by its X or by any touch on screen.
+    @discardableResult
+    func showTipOnce(
+        _ tip: TipModel,
+        sourceView: UIView,
+        in viewController: UIViewController,
+        arrowEdge: TipArrowEdge = .bottom,
+        offset: CGPoint = CGPoint(x: 0, y: 8)
+    ) -> Bool {
+        guard activeTipViews.isEmpty,
+              shouldShowTip(tip),
+              FeatureTips.isEligible(in: viewController),
+              let window = viewController.view.window,
+              Self.isVisiblyOnScreen(sourceView, in: viewController.view)
+        else { return false }
+
+        var set = dismissedTips
+        set.insert(tip.id)
+        dismissedTips = set
+
+        let tipView = TipView(tip: tip, arrowEdge: arrowEdge)
+        tipView.setSourceView(sourceView)
+        tipView.translatesAutoresizingMaskIntoConstraints = false
+        tipView.setDismissHandler { [weak self] in
+            self?.dismissActiveTipView(for: tip.id)
+        }
+
+        activeTipViews.append(tipView)
+        viewController.view.addSubview(tipView)
+        applyConstraints(tipView, sourceView: sourceView, in: viewController, arrowEdge: arrowEdge, offset: offset)
+        viewController.view.layoutIfNeeded()
+        tipView.updateArrowPosition()
+        tipView.showWithAnimation()
+        installTouchAnywhereDismiss(in: window)
+        return true
+    }
+
+    /// True when any tip is currently on screen.
+    var isShowingAnyTip: Bool { !activeTipViews.isEmpty }
+
+    /// Anchor is in a window, not hidden or faded out, and inside `hostView`'s bounds.
+    private static func isVisiblyOnScreen(_ view: UIView, in hostView: UIView) -> Bool {
+        guard view.window != nil, view.bounds.width > 0, view.bounds.height > 0 else { return false }
+        var current: UIView? = view
+        while let v = current {
+            if v.isHidden || v.alpha < 0.05 { return false }
+            if v === hostView { break }
+            current = v.superview
+        }
+        let frame = view.convert(view.bounds, to: hostView)
+        return hostView.bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    // MARK: Touch-anywhere dismiss
+
+    private var touchObserver: TipTouchObserverGestureRecognizer?
+
+    private func installTouchAnywhereDismiss(in window: UIWindow) {
+        removeTouchAnywhereDismiss()
+        let observer = TipTouchObserverGestureRecognizer { [weak self] in
+            self?.dismissAllActiveTips()
+        }
+        window.addGestureRecognizer(observer)
+        touchObserver = observer
+    }
+
+    private func removeTouchAnywhereDismiss() {
+        guard let observer = touchObserver else { return }
+        observer.view?.removeGestureRecognizer(observer)
+        touchObserver = nil
+    }
+
     // MARK: - Show (single tip)
 
     func showTip(_ tip: TipModel,
@@ -232,6 +310,7 @@ class TipManager {
 
     private func animateOut(_ tipView: TipView) {
         activeTipViews.removeAll { $0 === tipView }
+        if activeTipViews.isEmpty { removeTouchAnywhereDismiss() }
         tipView.dismissWithAnimation()
     }
 
@@ -361,4 +440,37 @@ extension UIViewController {
     func stopTipSequence(_ sequenceId: String) {
         TipManager.shared.stopSequence(sequenceId)
     }
+}
+
+// MARK: - Touch observer
+
+/// Sees every touch that starts in its window and reports it, then fails at once so it
+/// never claims, delays, or cancels the touch. Buttons, swipes, and scrolls under it
+/// keep working; a tip is simply dismissed as they begin.
+private final class TipTouchObserverGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let onTouch: () -> Void
+
+    init(onTouch: @escaping () -> Void) {
+        self.onTouch = onTouch
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        state = .failed
+        // Async: dismissing removes this recognizer from its window.
+        DispatchQueue.main.async { [onTouch] in onTouch() }
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool { true }
 }

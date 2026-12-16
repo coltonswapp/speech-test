@@ -6,8 +6,8 @@
 //  is a subscription, in a letter's voice rather than a sales pitch. No prices,
 //  no feature list, no skip; Continue hands off to the paywall.
 //
-//  The Hana variant is in `ListenFirstOnboardingFlow`; `NaturalOnboardingFlow` doesn't have
-//  it yet (SHZ-40). Review either from Settings → Playground → Team note.
+//  The Hana variant runs in the immersion flows (`ImmersionVerticalOnboarding`). Review either
+//  from Settings → Playground → Team note (SHZ-40).
 //
 
 import NNKit
@@ -42,16 +42,16 @@ struct NaturalTeamNoteCopy {
         paragraphs: [
             "Hey — thanks for giving Shizen a try.",
             "We're a tiny team building the Japanese app we always wanted: real conversations, natural voices, and lessons that actually stick.",
-            "Shizen has no ads and never sells your data. Subscriptions are how we keep the lights on and keep making new dialogues every week.",
+            "Subscriptions are how we keep the lights on and keep making new dialogues every week.",
             "If Shizen helps you, we'd be grateful for your support.",
         ],
         hanaIntro: "Our team has something they want to share with you…",
         teamName: "The Shizen team",
         teamLines: [
             "We're a tiny team building the Japanese app we always wanted: real conversations, natural voices, and lessons that actually stick.",
-            "Shizen has no ads and never sells your data.",
             "Subscriptions are how we keep the lights on and keep making new dialogues every week.",
             "If Shizen helps you, we'd be so grateful for your support.",
+            "Not sure yet? At least start the free trial and give Shizen a real chance.",
         ],
         signature: "— Colton & the Shizen team",
         supportNote: "Questions or ideas? Reach out to support any time. We read every message.",
@@ -192,7 +192,7 @@ final class NaturalTeamNoteHanaStepViewController: NaturalStepViewController {
             guard let self else { return }
             chat.play([.tutorText(self.note.hanaIntro)]) { [weak self] in
                 // A beat to let "something to share" land before the team speaks.
-                self?.timeline.after(0.9) { [weak self] in
+                self?.timeline.after(1.2) { [weak self] in
                     guard let self else { return }
                     chat.appendCustom(Self.teamHeader(self.note.teamName))
                     self.playTeamLines(self.note.teamLines[...])
@@ -201,19 +201,28 @@ final class NaturalTeamNoteHanaStepViewController: NaturalStepViewController {
         }
     }
 
-    /// One team bubble at a time, paced by length since the team has no typing indicator.
+    /// One team bubble at a time: a short beat, then a "…" bubble on the team's side (like Hana's
+    /// typing indicator) sized to the line, which the line replaces.
     private func playTeamLines(_ lines: ArraySlice<String>) {
         guard let line = lines.first else {
             timeline.after(0.5) { [weak self] in self?.signOff() }
             return
         }
-        let pause = min(1.5, 0.5 + Double(line.count) * 0.01)
-        timeline.after(pause) { [weak self] in
+        let typing = min(1.5, 0.6 + Double(line.count) * 0.008)
+        var typingRow: UIView?
+        timeline.after(0.4) { [weak self] in
+            guard let chat = self?.chat else { return }
+            let row = Self.teamTypingRow()
+            typingRow = row
+            chat.appendCustom(row)
+        }
+        timeline.after(0.4 + typing) { [weak self] in
+            typingRow?.removeFromSuperview()
             guard let self, let chat = self.chat else { return }
             chat.appendCustom(Self.teamRow(line))
             HapticsHelper.superLightHaptic()
             if UIAccessibility.isVoiceOverRunning {
-                UIAccessibility.post(notification: .announcement, argument: line)
+                UIAccessibility.post(notification: .announcement, argument: BubbleHighlightMarkup.plain(line))
             }
             self.playTeamLines(lines.dropFirst())
         }
@@ -293,6 +302,13 @@ final class NaturalTeamNoteHanaStepViewController: NaturalStepViewController {
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: row.leadingAnchor),
         ])
         return row
+    }
+
+    /// The team's "…" bubble, on the right where their line will land.
+    private static func teamTypingRow() -> UIView {
+        let indicator = TutorTypingIndicatorView()
+        indicator.accessibilityLabel = "The Shizen team is typing"
+        return TutorChatView.userRow(content: indicator)
     }
 
     /// A trailing bubble like a user line, but at body weight: it's the team talking, not you.

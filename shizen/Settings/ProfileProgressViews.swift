@@ -4,9 +4,61 @@
 //
 //  Profile cards: the stat tiles, one colored row per JLPT level with a
 //  progress bar, and Hana at the bottom, who changes mood when tapped.
+//  Settings shows the stat tiles too, from the same `ProfileProgressSummary`.
 //
 
 import UIKit
+
+// MARK: - Numbers
+
+/// The numbers behind the stat tiles and level rows, so Settings and Profile agree.
+@MainActor
+enum ProfileProgressSummary {
+    struct Track {
+        let level: Int
+        let completed: Int
+        let total: Int
+        let stars: Int
+    }
+
+    /// Uses the cached lesson index only. Tracks with no playable scenes are left out.
+    static func tracks() -> [Track] {
+        guard let index = ContentCMSClient.cachedDialogueLessonIndex() else { return [] }
+        return DialogueLessonTrack.allCases.compactMap { track in
+            let progress = LessonUnitSectionBuilder.trackProgress(
+                from: index,
+                track: track,
+                progress: DialogueProgressStore.shared
+            )
+            guard progress.totalScenes > 0 else { return nil }
+            return Track(
+                level: track.rawValue,
+                completed: progress.completedScenes,
+                total: progress.totalScenes,
+                stars: progress.stars
+            )
+        }
+    }
+
+    static func stats(tracks: [Track]? = nil) -> ProfileStatsContentConfiguration {
+        let joined = UserProfileStore.shared.profile?.createdAt ?? AuthService.shared.accountCreationDate
+        return ProfileStatsContentConfiguration(
+            stars: DialogueProgressStore.shared.totalDisplayedStarCount(),
+            scenesCompleted: (tracks ?? self.tracks()).reduce(0) { $0 + $1.completed },
+            daysSinceJoining: joined.map { daysSince($0) }
+        )
+    }
+
+    private static func daysSince(_ date: Date, now: Date = Date()) -> Int {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: date),
+            to: calendar.startOfDay(for: now)
+        ).day ?? 0
+        return max(days, 0)
+    }
+}
 
 // MARK: - Shared styling
 
@@ -14,7 +66,7 @@ enum ProfileProgressStyle {
     enum Variant {
         /// One color per stat and per level.
         case colorful
-        /// Solid brand badges with white glyphs: yellow levels; yellow, blue
+        /// Solid brand badges with dark-ink glyphs: yellow levels; yellow, blue
         /// and pink stats.
         case yellow
     }
@@ -53,6 +105,10 @@ enum ProfileProgressStyle {
     /// Extra leading and trailing padding on level rows, beyond the cell margins.
     static let levelRowExtraInset: CGFloat = 6
 
+    /// Glyphs and labels on the bright brand badges. White washed out on yellow and
+    /// the pastel petals; the mascot themes pair these fills with dark ink.
+    static let badgeInk = MascotTheme.darkInk.uiColor
+
     static var starColor: UIColor {
         variant == .yellow ? Colors.ctaYellow : .systemYellow
     }
@@ -83,7 +139,7 @@ enum ProfileProgressStyle {
             return TileColors(
                 background: .secondarySystemGroupedBackground,
                 badge: badge,
-                symbol: .white,
+                symbol: Self.badgeInk,
                 value: .label,
                 caption: .secondaryLabel
             )
@@ -110,7 +166,7 @@ enum ProfileProgressStyle {
         case .yellow:
             return LevelColors(
                 badge: Colors.ctaYellow,
-                badgeText: .white,
+                badgeText: Self.badgeInk,
                 barFill: Colors.ctaYellow,
                 barTrack: Colors.ctaYellow.withAlphaComponent(0.22)
             )
@@ -451,15 +507,35 @@ struct ProfileHanaContentConfiguration: UIContentConfiguration, Hashable {
     func updated(for state: UIConfigurationState) -> Self { self }
 }
 
-/// Hana sits under the list. Each tap moves her to the next mood.
+/// Hana sits under the list. Each tap moves her to the next mood. While she's on screen she
+/// breathes and keeps busy: glances around, looks up at the list, tilts her head, ponders,
+/// double-blinks, and now and then twirls her petals. All of it keeps the current mood's face.
+/// Reduce Motion leaves her still apart from blinking.
 private final class ProfileHanaContentView: UIView, UIContentView {
     private static let moods: [MascotPreset] = [.happy, .excited, .wink]
+    private static let breathKey = "profileHanaBreath"
+
+    private enum Beat {
+        case glance, lookUp, tilt, ponder, blink, twirl
+
+        /// Mostly glances; the twirl is a rare treat.
+        static let weighted: [Beat] = [
+            .glance, .glance, .glance, .glance,
+            .lookUp, .lookUp,
+            .tilt, .tilt,
+            .ponder,
+            .blink, .blink,
+            .twirl,
+        ]
+    }
 
     var configuration: UIContentConfiguration = ProfileHanaContentConfiguration()
 
     private let mascot = MascotView(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
     private var moodIndex = 0
     private let haptics = UIImpactFeedbackGenerator(style: .light)
+    private var beatTimer: Timer?
+    private var settleTimer: Timer?
 
     init(configuration: ProfileHanaContentConfiguration) {
         self.configuration = configuration
@@ -484,16 +560,35 @@ private final class ProfileHanaContentView: UIView, UIContentView {
         accessibilityTraits = .button
         accessibilityHint = "Changes Hana's mood."
         showMood(animated: false)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reduceMotionDidChange),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            startIdle()
+        } else {
+            stopIdle()
+        }
+    }
+
     @objc private func tapped() {
         moodIndex = (moodIndex + 1) % Self.moods.count
         haptics.impactOccurred()
         showMood(animated: true)
+        // Let the new mood read before she wanders off again.
+        settleTimer?.invalidate()
+        scheduleNextBeat(after: 2.5)
     }
 
     private func showMood(animated: Bool) {
@@ -504,5 +599,110 @@ private final class ProfileHanaContentView: UIView, UIContentView {
             mascot.set(mood.expression, animated: false)
         }
         accessibilityLabel = "Hana, \(mood.title.lowercased())"
+    }
+
+    // MARK: - Idle life
+
+    private var restingExpression: MascotExpression { Self.moods[moodIndex].expression }
+
+    @objc private func reduceMotionDidChange() {
+        stopIdle()
+        if window != nil { startIdle() }
+    }
+
+    private func startIdle() {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            mascot.idleMotionEnabled = false
+            return
+        }
+        mascot.idleMotionEnabled = true
+        startBreathing()
+        if beatTimer == nil { scheduleNextBeat(after: 1.2) }
+    }
+
+    private func stopIdle() {
+        beatTimer?.invalidate()
+        beatTimer = nil
+        settleTimer?.invalidate()
+        settleTimer = nil
+        mascot.layer.removeAnimation(forKey: Self.breathKey)
+        mascot.set(restingExpression, animated: false)
+    }
+
+    /// A slow rise and fall, a little taller than wide, with her base staying put.
+    private func startBreathing() {
+        guard mascot.layer.animation(forKey: Self.breathKey) == nil else { return }
+        let height: CGFloat = 120
+        let scaleY: CGFloat = 1.04
+        let inhale = CATransform3DConcat(
+            CATransform3DMakeScale(1.02, scaleY, 1),
+            CATransform3DMakeTranslation(0, -height * (scaleY - 1) / 2, 0)
+        )
+        let breath = CABasicAnimation(keyPath: "transform")
+        breath.fromValue = CATransform3DIdentity
+        breath.toValue = inhale
+        breath.duration = 2.1
+        breath.autoreverses = true
+        breath.repeatCount = .infinity
+        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        // Survives backgrounding, so she's still breathing when the app comes back.
+        breath.isRemovedOnCompletion = false
+        mascot.layer.add(breath, forKey: Self.breathKey)
+    }
+
+    private func scheduleNextBeat(after delay: TimeInterval) {
+        beatTimer?.invalidate()
+        beatTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            self?.performBeat()
+        }
+    }
+
+    /// Returns to the mood's face after `delay`.
+    private func settle(after delay: TimeInterval) {
+        settleTimer?.invalidate()
+        settleTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            mascot.set(restingExpression)
+        }
+    }
+
+    private func performBeat() {
+        guard window != nil else { return }
+        var face = restingExpression
+        var hold: TimeInterval = 0
+
+        switch Beat.weighted.randomElement() ?? .glance {
+        case .glance:
+            let side: CGFloat = Bool.random() ? 1 : -1
+            face[.lookX] = side * .random(in: 0.45...0.9)
+            face[.lookY] = .random(in: -0.35...0.3)
+            hold = .random(in: 1.1...2.2)
+        case .lookUp:
+            // Up toward the progress cards above her.
+            face[.lookX] = .random(in: -0.3...0.3)
+            face[.lookY] = -0.8
+            face[.tilt] = .random(in: -0.15...0.15)
+            hold = .random(in: 1.4...2.2)
+        case .tilt:
+            let side: CGFloat = Bool.random() ? 1 : -1
+            face[.tilt] = side * .random(in: 0.25...0.4)
+            face[.lookX] = side * 0.3
+            hold = .random(in: 1.2...1.8)
+        case .ponder:
+            // MascotView glances left, then right, on its own while pondering.
+            face[.ponder] = 1
+            hold = 3.2
+        case .blink:
+            mascot.blink()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in self?.mascot.blink() }
+        case .twirl:
+            mascot.spinPetals(by: 1)
+        }
+
+        if hold > 0 {
+            mascot.set(face)
+            settle(after: hold)
+        }
+        scheduleNextBeat(after: hold + .random(in: 1.6...3.6))
     }
 }

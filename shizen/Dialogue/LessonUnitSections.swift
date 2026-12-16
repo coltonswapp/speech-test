@@ -253,7 +253,7 @@ enum LessonUnitSectionBuilder {
             symbolName: pathSymbolName(for: lesson),
             thumbnailName: lesson.thumbnailName,
             thumbnailURL: lesson.thumbnailURL,
-            state: lesson.isLocked ? .locked : .current,
+            state: lesson.isLocked && !ExperimentSettings.debugUnlockAllLessons ? .locked : .current,
             partCount: sceneCount(for: lesson)
         )
     }
@@ -276,7 +276,7 @@ enum LessonUnitSectionBuilder {
             state = .current
             assignedCurrent = true
         } else {
-            state = .locked
+            state = ExperimentSettings.debugUnlockAllLessons ? .current : .locked
         }
         return PathLesson(
             id: lesson.id,

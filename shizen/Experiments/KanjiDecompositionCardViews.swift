@@ -516,16 +516,23 @@ final class KanjiDecompositionWordHeroCard: UIView {
     private let wordLabel = FuriganaTranscriptLabel()
     private let fixedWidth: CGFloat?
     private let heightToWidthRatio: CGFloat
+    private var glyphPointSize: CGFloat = 44
+    /// Fixed-width cards only: nudges the word (kanji + ruby) down from center.
+    private var contentYOffset: CGFloat = 0
 
     init(
         fixedWidth: CGFloat? = nil,
         heightToWidthRatio: CGFloat = 1.24,
+        glyphPointSize: CGFloat = 44,
+        contentYOffset: CGFloat = 0,
         heroStyle: SlideHeroStyle = ExperimentSettings.slideHeroStyle,
         glowColor: DialogueBubbleUnderglowColor = ExperimentSettings.slideHeroGlowColor
     ) {
         self.heroCard = SlideHeroCardView(style: heroStyle, glowColor: glowColor)
         self.fixedWidth = fixedWidth
         self.heightToWidthRatio = heightToWidthRatio
+        self.glyphPointSize = glyphPointSize
+        self.contentYOffset = contentYOffset
         super.init(frame: .zero)
         setup()
     }
@@ -562,7 +569,7 @@ final class KanjiDecompositionWordHeroCard: UIView {
         if fixedWidth != nil {
             constraints.append(contentsOf: [
                 wordLabel.centerXAnchor.constraint(equalTo: heroCard.centerXAnchor),
-                wordLabel.centerYAnchor.constraint(equalTo: heroCard.centerYAnchor),
+                wordLabel.centerYAnchor.constraint(equalTo: heroCard.centerYAnchor, constant: contentYOffset),
                 wordLabel.leadingAnchor.constraint(greaterThanOrEqualTo: heroCard.leadingAnchor, constant: 16),
                 wordLabel.trailingAnchor.constraint(lessThanOrEqualTo: heroCard.trailingAnchor, constant: -16),
             ])
@@ -601,21 +608,24 @@ final class KanjiDecompositionWordHeroCard: UIView {
         NSLayoutConstraint.activate(constraints)
     }
 
+    /// `reading` (kana for the whole word) fixes the ruby; nil lets the tokenizer guess.
     func configure(
         expression: String,
+        reading: String? = nil,
         showFurigana: Bool = true,
         highlightedSubstring: String? = nil,
         highlightColor: UIColor? = nil
     ) {
         let font = UIFontMetrics(forTextStyle: .largeTitle)
-            .scaledFont(for: .systemFont(ofSize: 44, weight: .bold))
+            .scaledFont(for: .systemFont(ofSize: glyphPointSize, weight: .bold))
         if showFurigana {
             JapaneseFuriganaBuilder.applyScrubDisplay(
                 to: wordLabel,
                 attributed: JapaneseFuriganaBuilder.attributedString(
                     for: expression,
                     font: font,
-                    textColor: .label
+                    textColor: .label,
+                    tokenReading: reading
                 ),
                 contentInsets: UIEdgeInsets(
                     top: JapaneseFuriganaBuilder.wordDetailRubyTopInset(for: font),
@@ -1121,6 +1131,10 @@ final class KanjiDecompositionCombinedCardView: UIView, KanjiDecompositionBadgeL
     private let wordHero = KanjiDecompositionWordHeroCard(
         fixedWidth: 200,
         heightToWidthRatio: 1.0,
+        // 52pt keeps three kanji inside the 200pt card's 16pt side padding.
+        glyphPointSize: 52,
+        // The ruby above the kanji makes a centered block read top-heavy.
+        contentYOffset: 6,
         heroStyle: KanjiDecompositionHeroChrome.style,
         glowColor: KanjiDecompositionHeroChrome.glowColor
     )
@@ -1194,7 +1208,7 @@ final class KanjiDecompositionCombinedCardView: UIView, KanjiDecompositionBadgeL
             }
             previewHeroes.removeAll()
         }
-        wordHero.configure(expression: word.expression)
+        wordHero.configure(expression: word.expression, reading: word.entry.displayReading)
         let trimmedOverride = meaningOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
         meaningLabel.text = (trimmedOverride?.isEmpty == false) ? trimmedOverride : word.entry.firstGloss
     }

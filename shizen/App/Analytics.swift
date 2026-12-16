@@ -19,6 +19,8 @@ enum Analytics {
         case onboardingCompleted = "onboarding_completed"
         /// Backgrounded on a step before the paywall; the paywall reports `paywall_dismissed` instead.
         case onboardingAbandoned = "onboarding_abandoned"
+        /// The daily-reminder ask: `granted` is false for "Not now" or a declined system prompt.
+        case studyReminderPermission = "study_reminder_permission"
 
         // Lessons (dialogue, grammar, kana). `lesson_type` tells them apart.
         case lessonStarted = "lesson_started"
@@ -42,6 +44,8 @@ enum Analytics {
         case kanjiDetailOpened = "kanji_detail_opened"
         case dictionaryResultOpened = "dictionary_result_opened"
         case flashcardAdded = "flashcard_added"
+        /// One per flashcard session: `mode` (daily/folder), counts of cards, known, missed.
+        case flashcardSessionCompleted = "flashcard_session_completed"
         case audioReplayed = "audio_replayed"
         case playbackSpeedChanged = "playback_speed_changed"
 
@@ -55,6 +59,8 @@ enum Analytics {
         case purchaseFailed = "purchase_failed"
         case restoreCompleted = "restore_completed"
         case proGateHit = "pro_gate_hit"
+        /// The free clip of the week was spent (no Pro).
+        case freeClipUsed = "free_clip_used"
         case trialStarted = "trial_started"
         case purchased = "purchased"
 
@@ -76,6 +82,8 @@ enum Analytics {
         case clipRated = "clip_rated"
         case clipSaved = "clip_saved"
         case clipUnsaved = "clip_unsaved"
+        /// The main feed's level changed (onboarding or Profile): from, to, reason.
+        case clipFeedLevelChanged = "clip_feed_level_changed"
     }
 
     /// What `trial_started` / `purchased` report. Built by `PurchaseAnalytics` from RevenueCat's customer info.

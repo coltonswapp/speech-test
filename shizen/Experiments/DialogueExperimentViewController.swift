@@ -298,6 +298,8 @@ class DialogueExperimentViewController: UIViewController {
     private(set) var didStartPlaybackThisAttempt = false
     /// Host is notified after a full listen so the pager can unlock the quiz.
     var onPlaybackFinished: (() -> Void)?
+    /// Host hook for play / pause / finish flips (e.g. one-time tips on first pause).
+    var onPlaybackPhaseChanged: ((DialoguePlaybackPhase) -> Void)?
     /// Scene grammar for the Role Play completion recap. Set by the lesson pager.
     var rolePlayRecapSource: RolePlayRecapSource?
     /// When set, Play turns into a Quiz button once the dialogue finishes.
@@ -382,6 +384,8 @@ class DialogueExperimentViewController: UIViewController {
     private var resolvedAudioURL: URL?
     /// True from the start of a clip resolve until alignment is applied.
     private var isResolvingLessonAudio = false
+    /// `playFromHost()` came while the audio was still resolving: start once it's ready.
+    private var playsWhenAudioResolves = false
     /// Delayed so a cached clip doesn't flash a spinner.
     private var showsPlayLoadingIndicator = false
     private var lessonAudioResolveGeneration = 0
@@ -396,6 +400,7 @@ class DialogueExperimentViewController: UIViewController {
             }
             if playbackPhase != oldValue {
                 dialoguePlaybackPhaseDidChange()
+                onPlaybackPhaseChanged?(playbackPhase)
             }
         }
     }
@@ -456,6 +461,10 @@ class DialogueExperimentViewController: UIViewController {
 
     /// Transport bar reparented onto the pager host so slide animations are not clipped by page bounds.
     var nestedPagingTransportBarView: UIView { transportBarContainer }
+    /// The bar's leading controls (overflow, restart), for hosts that lay out beside them.
+    var nestedPagingLeadingControlsView: UIView { leftTransportControlsStack }
+    /// The bar's elapsed time, for hosts that cover the middle of the bar.
+    var nestedPagingElapsedView: UIView { elapsedLabel }
 
     init(
         pointTitle: String,
@@ -866,7 +875,7 @@ class DialogueExperimentViewController: UIViewController {
     private func makeSceneImageWidthConstraint() -> NSLayoutConstraint {
         let constraint = sceneImageContainer.widthAnchor.constraint(
             equalTo: scrollHeaderStack.widthAnchor,
-            multiplier: transcriptDisplayMode == .listeningSpeakers ? 0.72 : 0.92
+            multiplier: dialogueSceneImageWidthFraction()
         )
         // Below `sceneImageMaxWidthConstraint`, so wide windows cap the image.
         constraint.priority = .required - 1
@@ -978,7 +987,7 @@ class DialogueExperimentViewController: UIViewController {
         elapsedLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .medium)
         elapsedLabel.textColor = .label
         elapsedLabel.textAlignment = .center
-        elapsedLabel.text = "00:00.00"
+        elapsedLabel.text = dialogueElapsedText(0)
 
         playPauseButton.addAction(UIAction { [weak self] _ in self?.togglePlayPause() }, for: .primaryActionTriggered)
 
@@ -1155,9 +1164,31 @@ class DialogueExperimentViewController: UIViewController {
             children.append(makeTokenSyncMenuAction())
             children.append(makeTokenHighlightPreviewAction())
         }
+        children.append(makeShowEnglishMenuAction())
         children.append(makeClipStyleTranscriptMenuAction())
         children.append(rolePlay)
         return UIMenu(children: children)
+    }
+
+    func makeShowEnglishMenuAction() -> UIAction {
+        UIAction(
+            title: "Show English",
+            subtitle: "Off: swipe a line left to reveal it",
+            image: UIImage(systemName: "character.bubble"),
+            state: ExperimentSettings.dialogueShowsEnglish ? .on : .off
+        ) { [weak self] _ in
+            self?.toggleShowEnglish()
+        }
+    }
+
+    func toggleShowEnglish() {
+        ExperimentSettings.dialogueShowsEnglish.toggle()
+        dismissClipStyleCallout(animated: false)
+        rebuildTranscriptRows()
+        if let activeLineIndex {
+            scrollLineIntoView(at: activeLineIndex, animated: false)
+        }
+        dialogueRefreshOverflowMenu()
     }
 
     func makeClipStyleTranscriptMenuAction() -> UIAction {
@@ -1227,12 +1258,30 @@ class DialogueExperimentViewController: UIViewController {
         refreshActiveKaraokeFromPlaybackTime()
         applyJapaneseLabelColorsFromEmphasis()
         dialogueRefreshOverflowMenu()
+    }
+
+    /// In a lesson host the bottom-left button is speed only (like clips); the rest of
+    /// the options live in the host's top-right menu via `makeHostOptionsMenuElements()`.
+    func dialogueRefreshOverflowMenu() {
+        if presentationContext == .nestedPagingHost {
+            let speed = makePlaybackSpeedMenu()
+            overflowButton.menu = UIMenu(title: speed.title, options: .singleSelection, children: speed.children)
+        } else {
+            overflowButton.menu = makeOverflowMenu()
+        }
+        applyOverflowSpeedAppearance()
         tokenSyncSettingDidChange?()
     }
 
-    func dialogueRefreshOverflowMenu() {
-        overflowButton.menu = makeOverflowMenu()
-        applyOverflowSpeedAppearance()
+    /// Options the lesson host shows in its top-right menu (everything but speed).
+    func makeHostOptionsMenuElements() -> [UIMenuElement] {
+        let rolePlay = UIAction(
+            title: "Role Play",
+            image: UIImage(systemName: "person.wave.2")
+        ) { [weak self] _ in
+            self?.presentRolePlay()
+        }
+        return [makeShowEnglishMenuAction(), makeStageLinePauseMenu(), makeClipStyleTranscriptMenuAction(), rolePlay]
     }
 
     private func presentRolePlay() {
@@ -2220,7 +2269,8 @@ class DialogueExperimentViewController: UIViewController {
             surface: surface,
             lineFragments: fragments,
             in: label,
-            gap: 6
+            gap: 6,
+            onOutsideTap: { [weak self] in self?.dismissClipStyleCallout(animated: true) }
         ) { [weak self] surface in
             guard let self else { return }
             self.dismissClipStyleCallout(animated: true)
@@ -2315,6 +2365,10 @@ class DialogueExperimentViewController: UIViewController {
         playLoadingWorkItem?.cancel()
         playLoadingWorkItem = nil
         updateTransportControls()
+        if playsWhenAudioResolves {
+            playsWhenAudioResolves = false
+            if resolvedAudioURL != nil { playFromHost() }
+        }
     }
 
     private func prepareAudioAlignment(generation: Int) {
@@ -3569,12 +3623,19 @@ class DialogueExperimentViewController: UIViewController {
     }
 
     private func applyScrollContentInsets() {
-        let transportInset = max(transportBarContainer.bounds.height, 0) + Self.scrollBottomContentInsetExtra
+        let transportHeight = max(transportBarContainer.bounds.height, 0)
         let topInset = dialogueScrollTopContentInset()
-        let insets = UIEdgeInsets(top: topInset, left: 0, bottom: transportInset, right: 0)
+        let insets = UIEdgeInsets(
+            top: topInset, left: 0,
+            bottom: transportHeight + Self.scrollBottomContentInsetExtra, right: 0
+        )
         guard scrollView.contentInset != insets else { return }
         scrollView.contentInset = insets
-        scrollView.verticalScrollIndicatorInsets = insets
+        // The extra bottom padding is content breathing room only; the indicator
+        // should run down to the transport bar, not stop 100 pt above it.
+        scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(
+            top: topInset, left: 0, bottom: transportHeight, right: 0
+        )
     }
 
     // MARK: - Actions
@@ -4094,6 +4155,30 @@ class DialogueExperimentViewController: UIViewController {
         }
     }
 
+    /// For hosts that drive playback themselves (the onboarding lesson preview): starts or
+    /// resumes. While the audio is still resolving, starts as soon as it's ready.
+    func playFromHost() {
+        guard !isResolvingLessonAudio else {
+            playsWhenAudioResolves = true
+            return
+        }
+        switch playbackPhase {
+        case .idle, .finished:
+            startPlayback(fromBeginning: true)
+        case .paused:
+            resumePlayback()
+        case .playing:
+            break
+        }
+    }
+
+    /// Pauses if playing, and drops a pending `playFromHost()`.
+    func pauseFromHost() {
+        playsWhenAudioResolves = false
+        dismissClipStyleCallout(animated: false)
+        if playbackPhase == .playing { pausePlayback() }
+    }
+
     func restartTapped() {
         trackReplay(kind: "restart")
         stopPlayback(resetPosition: true)
@@ -4184,9 +4269,15 @@ class DialogueExperimentViewController: UIViewController {
 
     func dialogueShowsOverflowButton() -> Bool { true }
 
-    /// Japanese is the default; English is a left-swipe.
+    /// The scene image's width as a share of the header's (still capped at
+    /// `sceneImageMaxWidth`).
+    func dialogueSceneImageWidthFraction() -> CGFloat {
+        transcriptDisplayMode == .listeningSpeakers ? 0.72 : 0.92
+    }
+
+    /// Japanese is the default; English is a left-swipe unless "Show English" is on.
     func dialogueHidesEnglishUntilSwipe() -> Bool {
-        transcriptDisplayMode == .full
+        transcriptDisplayMode == .full && !ExperimentSettings.dialogueShowsEnglish
     }
 
     /// Scene-setting copy would give away the dialogue before you hear it.
@@ -4250,7 +4341,9 @@ class DialogueExperimentViewController: UIViewController {
         var config = overflowButton.configuration
         config?.title = title
         overflowButton.configuration = config
-        overflowButton.accessibilityLabel = "Playback options, speed \(title)"
+        overflowButton.accessibilityLabel = presentationContext == .nestedPagingHost
+            ? "Playback speed, \(title)"
+            : "Playback options, speed \(title)"
     }
 
     private func configureQuizTransportButton() {
@@ -4353,7 +4446,7 @@ class DialogueExperimentViewController: UIViewController {
     private func updateElapsedLabel(currentTime: TimeInterval) {
         lineScrubber.setCurrentTime(currentTime)
         guard dialogueShowsElapsedTime() else { return }
-        elapsedLabel.text = Self.formatElapsed(currentTime)
+        elapsedLabel.text = dialogueElapsedText(currentTime)
     }
 
     /// Cold listen shows `cold` stage lines; practice-only stage lines are omitted.
@@ -4491,6 +4584,11 @@ class DialogueExperimentViewController: UIViewController {
             parts.append(formatElapsed(duration))
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// The play bar's elapsed time: "01:23.45" by default.
+    func dialogueElapsedText(_ time: TimeInterval) -> String {
+        Self.formatElapsed(time)
     }
 
     private static func formatElapsed(_ time: TimeInterval) -> String {
@@ -4769,6 +4867,10 @@ extension DialogueExperimentViewController {
 
     var dialogueLineRows: [UIView] { lineRows }
     var dialogueBubbleSwipeContainers: [DialogueBubbleSwipeRevealContainer] { bubbleSwipeContainers }
+    /// Anchor for the lesson's one-time Listen tip.
+    var dialoguePlayButtonTipAnchor: UIView { playPauseButton }
+    /// Transport bar (hosted in the pager's view); tips keep clear of it.
+    var dialogueTransportBarView: UIView { transportBarContainer }
 
     func dialogueWireBubbleSwipeContentPopDeferral() {
         wireBubbleSwipeContentPopDeferral()

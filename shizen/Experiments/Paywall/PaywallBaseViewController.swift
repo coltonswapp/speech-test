@@ -18,7 +18,7 @@ class PaywallBaseViewController: UIViewController {
     /// Subclasses assign this so purchase can show its spinner.
     var ctaButton: PaywallCTAButton?
 
-    private var isOnScreen = false
+    private(set) var isOnScreen = false
     private let selectionHaptics = UISelectionFeedbackGenerator()
     private var firstAppearedAt: Date?
     /// `reason` on `paywall_dismissed`; set by whatever closes the paywall.
@@ -29,7 +29,10 @@ class PaywallBaseViewController: UIViewController {
     var onAccessGranted: ((PaywallPackage?) -> Void)?
     private var didGrantAccess = false
     private var didTrackDismiss = false
+    private weak var logoutButton: UIButton?
     private var loadFailureView: UIView?
+    /// A purchase or restore is running; it grants access itself, with its package and exit reason.
+    private var isTransacting = false
 
     init(provider: PaywallProviding, placement: String? = "onboarding") {
         self.provider = provider
@@ -44,7 +47,26 @@ class PaywallBaseViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if onAccessGranted != nil, provider is RevenueCatPaywallProvider {
+            let logout = UIButton(type: .system)
+            logout.setTitle("Log Out", for: .normal)
+            logout.addTarget(self, action: #selector(signOutTapped), for: .touchUpInside)
+            logout.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(logout)
+            NSLayoutConstraint.activate([
+                logout.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+                logout.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+                logout.heightAnchor.constraint(equalToConstant: 44)
+            ])
+            logoutButton = logout
+        }
         Task { await loadOffering() }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(membershipDidChange),
+            name: ProMembership.didChangeNotification,
+            object: nil
+        )
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -53,6 +75,20 @@ class PaywallBaseViewController: UIViewController {
         if firstAppearedAt == nil { firstAppearedAt = Date() }
         // Every appearance counts, so experiment results include returning viewers.
         if let offering { trackImpression(offering) }
+        // A gate re-checks so a subscriber on a new device, or an Ask to Buy that was approved,
+        // gets through without tapping Restore.
+        if provider is RevenueCatPaywallProvider {
+            membershipDidChange()
+            Task { await SubscriptionService.refresh() }
+        }
+    }
+
+    /// Access that arrived from outside this paywall (refresh, renewal, another device).
+    @objc private func membershipDidChange() {
+        guard isOnScreen, !isTransacting, !didGrantAccess, presentedViewController == nil,
+              provider is RevenueCatPaywallProvider, ProMembership.isEntitled else { return }
+        exitReason = "entitled"
+        if !grantAccessIfGated(nil) { dismiss(animated: true) }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -101,7 +137,7 @@ class PaywallBaseViewController: UIViewController {
     // MARK: Selection
 
     func select(_ package: PaywallPackage) {
-        guard package != selectedPackage else { return }
+        guard !isTransacting, package != selectedPackage else { return }
         selectedPackage = package
         trackFunnel(.paywallPlanSelected, Self.properties(of: package))
         selectionHaptics.selectionChanged()
@@ -138,15 +174,10 @@ class PaywallBaseViewController: UIViewController {
     }
 
     private static func properties(of package: PaywallPackage) -> [String: Any] {
-        let period: String = switch package.period {
-        case .weekly: "weekly"
-        case .monthly: "monthly"
-        case .annual: "annual"
-        }
         return [
             "package_id": package.identifier,
             "product_id": package.productIdentifier,
-            "period": period,
+            "period": package.period.analyticsName,
             "price": NSDecimalNumber(decimal: package.price).doubleValue,
             "currency": package.currencyCode,
             "has_trial": package.hasTrial,
@@ -168,14 +199,11 @@ class PaywallBaseViewController: UIViewController {
             self.offering = offering
             selectedPackage = offering.defaultPackage
             render(offering)
+            if let logoutButton { view.bringSubviewToFront(logoutButton) }
             selectedPackageDidChange(animated: false)
             if isOnScreen { trackImpression(offering) }
         } catch {
-            if onAccessGranted != nil {
-                showLoadFailure(error)
-            } else {
-                presentAlert(title: "Couldn't load plans", message: error.localizedDescription, dismissAfter: true)
-            }
+            showLoadFailure(error)
         }
     }
 
@@ -204,12 +232,22 @@ class PaywallBaseViewController: UIViewController {
         retryConfig.cornerStyle = .capsule
         let retry = UIButton(configuration: retryConfig)
         retry.addAction(UIAction { [weak self, weak retry] _ in
+            guard self?.isTransacting == false else { return }
             retry?.configuration?.showsActivityIndicator = true
             retry?.isUserInteractionEnabled = false
             Task { await self?.loadOffering() }
         }, for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [title, message, retry])
+        let restore = UIButton(type: .system)
+        restore.setTitle("Restore Purchases", for: .normal)
+        restore.addTarget(self, action: #selector(restoreTapped), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [title, message, retry, restore])
+        if onAccessGranted == nil {
+            let close = UIButton(type: .system)
+            close.setTitle("Close", for: .normal)
+            close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+            stack.addArrangedSubview(close)
+        }
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 12
@@ -226,18 +264,33 @@ class PaywallBaseViewController: UIViewController {
 
     // MARK: Actions
 
+    @objc private func signOutTapped() {
+        guard !isTransacting else { return }
+        do {
+            try AuthService.shared.signOut()
+        } catch {
+            presentAlert(title: "Couldn’t log out", message: error.localizedDescription)
+        }
+    }
+
     @objc func closeTapped() {
+        guard !isTransacting else { return }
         exitReason = "close"
         dismiss(animated: true)
     }
 
     /// Intent only. `trial_started` / `purchased` come from RevenueCat via `PurchaseAnalytics`.
     @objc func purchaseTapped() {
-        guard let package = selectedPackage else { return }
+        guard let package = selectedPackage, !isTransacting else { return }
         trackFunnel(.paywallCTATapped, Self.properties(of: package).merging(analyticsExtraProperties) { _, new in new })
         ctaButton?.isLoading = true
+        isTransacting = true
         Task {
-            defer { ctaButton?.isLoading = false }
+            defer {
+                ctaButton?.isLoading = false
+                isTransacting = false
+                if exitReason == "system" { membershipDidChange() }
+            }
             do {
                 let purchased = try await provider.purchase(package)
                 guard purchased else {
@@ -249,9 +302,11 @@ class PaywallBaseViewController: UIViewController {
                 guard !grantAccessIfGated(package) else { return }
                 presentAlert(
                     title: "Welcome to Pro",
-                    message: "Mock purchase of \(package.productIdentifier) succeeded.",
+                    message: provider is MockPaywallProvider ? "Mock purchase of \(package.productIdentifier) succeeded." : nil,
                     dismissAfter: true
                 )
+            } catch RevenueCatPaywallError.paymentPending {
+                presentAlert(title: "Purchase pending", message: RevenueCatPaywallError.paymentPending.localizedDescription)
             } catch {
                 var properties = Self.properties(of: package)
                 properties["error_domain"] = (error as NSError).domain
@@ -263,7 +318,14 @@ class PaywallBaseViewController: UIViewController {
     }
 
     @objc func restoreTapped() {
+        guard !isTransacting else { return }
+        isTransacting = true
+        ctaButton?.isLoading = true
         Task {
+            defer {
+                ctaButton?.isLoading = false
+                isTransacting = false
+            }
             do {
                 let restored = try await provider.restorePurchases()
                 trackFunnel(.restoreCompleted, ["result": restored ? "restored" : "nothing"])
@@ -285,8 +347,12 @@ class PaywallBaseViewController: UIViewController {
 
     private func presentAlert(title: String, message: String?, dismissAfter: Bool = false) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
-            if dismissAfter { self?.dismiss(animated: true) }
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self, weak alert] _ in
+            if dismissAfter {
+                self?.dismiss(animated: true)
+            } else {
+                alert?.dismiss(animated: true) { self?.membershipDidChange() }
+            }
         })
         present(alert, animated: true)
     }
@@ -399,7 +465,12 @@ class PaywallBaseViewController: UIViewController {
             config.attributedTitle = AttributedString(title, attributes: attributes)
             config.baseForegroundColor = color
             let button = UIButton(configuration: config)
-            if title.hasPrefix("Restore") {
+            switch title {
+            case "Terms":
+                button.addAction(UIAction { _ in UIApplication.shared.open(LegalLinks.terms) }, for: .touchUpInside)
+            case "Privacy":
+                button.addAction(UIAction { _ in UIApplication.shared.open(LegalLinks.privacy) }, for: .touchUpInside)
+            default:
                 button.addTarget(self, action: #selector(restoreTapped), for: .touchUpInside)
             }
             stack.addArrangedSubview(button)

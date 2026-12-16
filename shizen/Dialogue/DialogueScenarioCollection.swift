@@ -548,6 +548,11 @@ enum DialogueScenarioCollectionCatalog {
         return loadDiskCopy(id: id)
     }
 
+    /// Keep a packaged lesson paired with its local recording even after a CMS refresh.
+    static func bundledCollection(id: String) -> DialogueScenarioCollection? {
+        bundledCollections[id]
+    }
+
     static var trainStation: DialogueScenarioCollection? {
         collection(id: trainStationID)
     }

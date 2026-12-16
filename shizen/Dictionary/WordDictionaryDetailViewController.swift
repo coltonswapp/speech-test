@@ -8,8 +8,14 @@
 import InteractionKit
 import UIKit
 
-final class WordDictionaryDetailViewController: UIViewController {
+final class WordDictionaryDetailViewController: UIViewController, VocabularySourceProviding {
 
+    /// Where the looked-up word came from (a clip line), fixed when the sheet opens. A word
+    /// saved here keeps it as its link back. UIKit reports the outermost screen as this
+    /// sheet's presenter, so the source can't be found again from here later.
+    var vocabularySource: VocabularySource?
+
+    private let tokenReading: String?
     private let surface: String
     private let sentence: String?
     private let glossFraming: ContextualGlossFraming
@@ -22,6 +28,8 @@ final class WordDictionaryDetailViewController: UIViewController {
     private let scrollView = UIScrollView()
     private let detailView = WordDictionaryDetailView()
     private var detailTopConstraint: NSLayoutConstraint?
+    /// Runs once as the presented sheet commits to dismissing (swipe down or programmatic).
+    var onDismiss: (() -> Void)?
 
     /// Leading/trailing content inset, and the pre-existing top pad.
     private static let contentInset: CGFloat = 20
@@ -46,8 +54,10 @@ final class WordDictionaryDetailViewController: UIViewController {
         lineEnglish: String? = nil,
         allowsCommonUses: Bool = true,
         keepsTappedFormAsHeadword: Bool = false,
+        tokenReading: String? = nil,
         ranksSenses: Bool = false
     ) {
+        self.tokenReading = tokenReading
         self.surface = surface
         self.ranksSenses = ranksSenses
         self.allowsCommonUses = allowsCommonUses
@@ -69,6 +79,38 @@ final class WordDictionaryDetailViewController: UIViewController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Fires `onDismiss` as the sheet starts leaving rather than after it's gone. A swipe-down
+    /// waits until the finger lifts and only fires if the dismissal commits; a programmatic or
+    /// dimming-tap dismissal fires right away.
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        guard isDismissingSheet, onDismiss != nil else { return }
+        if let coordinator = transitionCoordinator, coordinator.isInteractive {
+            coordinator.notifyWhenInteractionChanges { [weak self] context in
+                guard !context.isCancelled else { return }
+                self?.fireOnDismiss()
+            }
+        } else {
+            fireOnDismiss()
+        }
+    }
+
+    /// Safety net in case the transition path above didn't fire.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isDismissingSheet { fireOnDismiss() }
+    }
+
+    private var isDismissingSheet: Bool {
+        isBeingDismissed || navigationController?.isBeingDismissed == true
+    }
+
+    private func fireOnDismiss() {
+        guard let onDismiss else { return }
+        self.onDismiss = nil
+        onDismiss()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -137,6 +179,7 @@ final class WordDictionaryDetailViewController: UIViewController {
 
         detailView.configure(
             surface: surface,
+            tokenReading: tokenReading,
             sentence: sentence,
             glossFraming: glossFraming,
             storedContext: storedContext,
@@ -248,14 +291,20 @@ enum WordDictionaryDetailSheetPresenter {
         lineEnglish: String? = nil,
         fullSheet: Bool = false,
         keepsTappedFormAsHeadword: Bool = false,
+        tokenReading: String? = nil,
         ranksSenses: Bool = false,
         floating: FloatingSheetStyle? = nil,
         analyticsSource: String? = nil,
+        vocabularySource: VocabularySource? = nil,
+        onDismiss: (() -> Void)? = nil,
         from viewController: UIViewController,
         animated: Bool = true
     ) {
         let trimmed = surface.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else {
+            onDismiss?()
+            return
+        }
         Analytics.track(.wordDetailOpened, Self.wordDetailProperties(sentence: sentence, source: analyticsSource))
 
         DefinitionCalloutPresenter.shared.dismiss(animated: true)
@@ -268,8 +317,11 @@ enum WordDictionaryDetailSheetPresenter {
             sourceTitle: sourceTitle,
             lineEnglish: lineEnglish,
             keepsTappedFormAsHeadword: keepsTappedFormAsHeadword,
+            tokenReading: tokenReading,
             ranksSenses: ranksSenses
         )
+        sheet.onDismiss = onDismiss
+        sheet.vocabularySource = vocabularySource ?? VocabularySourceResolver.source(from: viewController)
         // iPad: a narrow, undimmed sheet pinned to a bottom corner (`presentFloatingSheet`).
         if let floating, viewController.traitCollection.horizontalSizeClass == .regular {
             viewController.presentFloatingSheet(sheet, style: floating, animated: animated)
@@ -328,6 +380,7 @@ enum WordDictionaryDetailSheetPresenter {
             lineEnglish: lineEnglish,
             allowsCommonUses: allowsCommonUses
         )
+        detail.vocabularySource = VocabularySourceResolver.source(from: viewController)
         if let nav = viewController.navigationController {
             nav.pushViewController(detail, animated: animated)
         } else {

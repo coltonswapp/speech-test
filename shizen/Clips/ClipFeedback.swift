@@ -183,6 +183,11 @@ enum ClipFeedbackClient {
 enum ClipRatingMemory {
     private static let key = "clipFeedbackRatedClipIds"
 
+    /// Forgets every rated clip, for account deletion.
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
     static func hasRated(_ clipID: String) -> Bool {
         (UserDefaults.standard.stringArray(forKey: key) ?? []).contains(clipID)
     }

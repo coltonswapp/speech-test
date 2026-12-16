@@ -52,6 +52,12 @@ class OnboardingViewController: UIViewController {
     /// No way back at all: swipe back and the VoiceOver escape are off too, not just the button.
     var locksOnboardingBack: Bool { false }
     var hidesOnboardingProgress: Bool { false }
+    /// How visible the back button and progress bar are when this step is shown (1 = fully).
+    /// Steps that fade them live (`OnboardingCoordinator.setChromeFade`) report where they are.
+    var onboardingChromeFade: CGFloat { 1 }
+    /// The bold-hero paywall's faint grid (`PaywallGridView`) over the page color, under
+    /// everything else. Set before the view loads.
+    var showsGridUnderlay = false
 
     override func accessibilityPerformEscape() -> Bool {
         locksOnboardingBack || super.accessibilityPerformEscape()
@@ -65,8 +71,41 @@ class OnboardingViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = ExperimentPalette.pageBackground
+        if showsGridUnderlay { installGridUnderlay() }
         setupBaseUI()
         setupContent()
+    }
+
+    private var gridLeading: NSLayoutConstraint?
+    private var gridTrailing: NSLayoutConstraint?
+
+    private func installGridUnderlay() {
+        let grid = PaywallGridView()
+        grid.lineColor = UIColor.label.withAlphaComponent(0.06)
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(grid, at: 0)
+        let leading = grid.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        let trailing = grid.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        gridLeading = leading
+        gridTrailing = trailing
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: view.topAnchor),
+            leading,
+            trailing,
+            grid.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    /// In a capped column (`OnboardingContainerViewController`) the step view is narrower than
+    /// the screen; the grid overhangs the column so the backdrop stays full-bleed.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let gridLeading, let gridTrailing, let window = view.window else { return }
+        let overhang = max(0, (window.bounds.width - view.bounds.width) / 2).rounded()
+        if gridLeading.constant != -overhang {
+            gridLeading.constant = -overhang
+            gridTrailing.constant = overhang
+        }
     }
 
     private func setupBaseUI() {

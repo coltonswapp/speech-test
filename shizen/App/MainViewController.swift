@@ -245,7 +245,6 @@ final class MainViewController: UIViewController {
     }
 
     private func presentAuthGateIfNeeded() {
-        guard view.window != nil else { return }
         guard AuthService.shared.userId == nil else {
             presentAccessGateIfNeeded()
             return
@@ -253,14 +252,21 @@ final class MainViewController: UIViewController {
         presentLoginSheet()
     }
 
-    /// Signed in without a trial or subscription: listen-first until its lesson steps are done
-    /// for this uid, then just the paywall. Nothing leads into the app without access.
+    /// Signed in and never had a trial or subscription: the swipe-up onboarding until its lesson
+    /// steps are done for this uid, then just the paywall. Nothing leads into the app without that first access.
     private func presentAccessGateIfNeeded() {
-        guard !ProMembership.hasAccess, !isPresentingAuthGate else { return }
+        guard view.window != nil else { return }
+        // Hard paywall at sign-up only: a lapsed trial or plan still gets in, to the gated app.
+        if ProMembership.canEnterApp {
+            guard !isPresentingAuthGate else { return }
+            presentWhatsNewFlowIfNeeded()
+            return
+        }
+        guard !isPresentingAuthGate else { return }
         let presenter = navigationController ?? self
         if let presented = presenter.presentedViewController {
             // The login sheet calls back here once it's gone.
-            if presented is ListenFirstOnboardingHostController
+            if presented is ImmersionOnboardingHostController
                 || presented.restorationIdentifier == AuthLandingViewController.presentationIdentifier {
                 return
             }
@@ -271,15 +277,23 @@ final class MainViewController: UIViewController {
             }
             return
         }
-        let mode: ListenFirstOnboardingHostController.Mode =
+        let mode: ImmersionOnboardingHostController.Mode =
             OnboardingStore.hasFinishedLessonStepsForCurrentUser ? .paywallOnly : .fullFlow
-        presenter.present(ListenFirstOnboardingHostController(mode: mode), animated: false)
+        presenter.present(ImmersionOnboardingHostController(gate: mode), animated: false)
+    }
+
+    /// After the user is in the main app — not during auth, onboarding, or the paywall.
+    private func presentWhatsNewFlowIfNeeded() {
+        let presenter = navigationController ?? self
+        guard presenter.presentedViewController == nil else { return }
+        WhatsNewFlowPresenter.presentIfNeeded(from: presenter)
     }
 
     private func presentLoginSheet() {
-        guard view.window != nil else { return }
         guard AuthService.shared.userId == nil else { return }
         let presenter = navigationController ?? self
+        // The root view can be detached under Settings or full-screen onboarding.
+        guard presenter.viewIfLoaded?.window != nil || presenter.presentedViewController != nil else { return }
         if presenter.presentedViewController?.restorationIdentifier == AuthLandingViewController.presentationIdentifier {
             return
         }
@@ -589,6 +603,17 @@ final class MainViewController: UIViewController {
         tabBar.contextMenuProvider = { [weak self] in
             self?.makeLessonTrackMenu()
         }
+        // Profile can change the level too; keep the tab title in step.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(lessonTrackDidChange),
+            name: DialogueLessonTrack.didChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func lessonTrackDidChange() {
+        tabBar.setTitle(Self.dialogueTabTitle(), at: MainSection.dialogue.rawValue)
     }
 
     private func makeLessonTrackMenu() -> UIMenu {

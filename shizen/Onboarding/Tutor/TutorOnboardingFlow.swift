@@ -13,10 +13,10 @@ class TutorOnboardingSession {
     var level: TutorLevel = .brandNew
     var minutesPerDay = 10
 
-    /// Whether chats use the flower mascot instead of the 🌸 avatar. On for listen-first v2.
+    /// Whether chats use the flower mascot instead of the 🌸 avatar. On for the immersion flows.
     var showsMascot: Bool { false }
 
-    /// A Hana that floats above every screen and glides between them. Listen-first v2 only.
+    /// A Hana that floats above every screen and glides between them. Immersion flows only.
     var hanaStage: OnboardingHanaStage? { nil }
 
     /// The hand-written breakdown a right swipe opens for a Japanese line. None by default.

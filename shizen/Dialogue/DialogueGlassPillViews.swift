@@ -426,6 +426,10 @@ final class GlassTagControl: UIControl {
 
         LiquidGlassEffectView.applyPillStyle(to: glassView, cornerRadius: Self.cornerRadius)
         glassView.isUserInteractionEnabled = false
+        applyShadowStyle()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (control: GlassTagControl, _: UITraitCollection) in
+            control.applyShadowStyle()
+        }
 
         selectedFillView.translatesAutoresizingMaskIntoConstraints = false
         selectedFillView.backgroundColor = .systemBlue
@@ -508,6 +512,32 @@ final class GlassTagControl: UIControl {
         super.didMoveToWindow()
         guard window != nil else { return }
         selectionHaptic.prepare()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The pill style's drop shadow has no path, so Core Animation would derive its
+        // shape from the rendered glass offscreen on every frame. Pages with dozens
+        // of tags (Explore Clips) hitch while scrolling without this.
+        let bounds = glassView.bounds
+        if glassView.layer.shadowPath?.boundingBox.size != bounds.size {
+            glassView.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Self.cornerRadius).cgPath
+        }
+    }
+
+    /// The shared pill style's shadow is heavy on a light page; in light mode keep
+    /// just a faint lift. Dark mode keeps the shared style.
+    private func applyShadowStyle() {
+        let layer = glassView.layer
+        if traitCollection.userInterfaceStyle == .dark {
+            layer.shadowOpacity = 0.3
+            layer.shadowRadius = 12
+            layer.shadowOffset = CGSize(width: 0, height: 4)
+        } else {
+            layer.shadowOpacity = 0.06
+            layer.shadowRadius = 3
+            layer.shadowOffset = CGSize(width: 0, height: 1)
+        }
     }
 
     /// False: a tap doesn't toggle; it sends `.primaryActionTriggered` (a tag that opens something).

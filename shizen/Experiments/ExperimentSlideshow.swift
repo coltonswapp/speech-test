@@ -168,6 +168,9 @@ class ExperimentSlideshowViewController: UIViewController {
     /// Every photo in the last save landed in the library.
     func slideshowDidSaveAllPhotos() {}
 
+    /// At least one photo in the last save failed (an alert is already shown).
+    func slideshowDidFailToSavePhotos() {}
+
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
@@ -277,7 +280,9 @@ class ExperimentSlideshowViewController: UIViewController {
         ])
     }
 
-    private func exportAllSlides() {
+    /// Renders every page at the selected size and saves them to Photos.
+    /// `slideshowDidSaveAllPhotos()` fires once every save lands.
+    func exportAllSlides() {
         let windowScene = view.window?.windowScene
         let canvasSize = selectedExportSize.canvasSize
         let images = pages.map { page in
@@ -331,6 +336,7 @@ class ExperimentSlideshowViewController: UIViewController {
             )
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             present(alert, animated: true)
+            slideshowDidFailToSavePhotos()
         }
 
         photoSaveErrors.removeAll()

@@ -61,9 +61,7 @@ final class VocabFlashcardView: UIView {
     private let definitionStack = UIStackView()
     private let hintLabel = UILabel()
     private let dictionaryButton = UIButton(type: .system)
-    private var lookupSurface = ""
-    private var lookupSentence: String?
-    private var lookupContext: StoredWordContext?
+    private var card: VocabFlashcard?
 
     private var japaneseCenterYConstraint: NSLayoutConstraint!
     private var japaneseTopConstraint: NSLayoutConstraint!
@@ -101,10 +99,7 @@ final class VocabFlashcardView: UIView {
         japaneseLabel.numberOfLines = isPhrase ? 2 : 1
         japaneseLabel.lineBreakMode = isPhrase ? .byWordWrapping : .byTruncatingTail
         japaneseLabel.minimumScaleFactor = isPhrase ? Self.phraseMinimumScaleFactor : 0.5
-        lookupSurface = card.japanese
-        let sentence = card.sentence?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        lookupSentence = sentence.isEmpty ? nil : sentence
-        lookupContext = card.storedContext
+        self.card = card
         updateDictionaryButton(dictionaryForm: card.displayedDictionaryForm)
         applyJapaneseDisplay()
         readingLabel.text = card.reading == card.japanese ? "" : card.reading
@@ -355,29 +350,17 @@ final class VocabFlashcardView: UIView {
     }
 
     @objc private func dictionaryButtonTapped() {
-        let surface = lookupSurface.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !surface.isEmpty, let presenter = nearestViewController() else { return }
-        WordDictionaryDetailSheetPresenter.present(
-            surface: surface,
-            sentence: lookupSentence ?? lookupContext?.line,
-            glossFraming: .word,
-            storedContext: lookupContext,
-            sourceTitle: lookupContext?.source,
-            lineEnglish: lookupContext?.lineEnglish,
-            fullSheet: true,
-            from: presenter
-        )
+        openDetails()
     }
 
-    private func nearestViewController() -> UIViewController? {
-        var responder: UIResponder? = self
-        while let current = responder {
-            if let viewController = current as? UIViewController {
-                return viewController
-            }
-            responder = current.next
+    /// Presents the dictionary entry. The button opens it full height; a swipe up opens it at
+    /// medium so the raised card stays visible, and uses `onDismiss` to lower the card again.
+    func openDetails(fullSheet: Bool = true, onDismiss: (() -> Void)? = nil) {
+        guard let card else {
+            onDismiss?()
+            return
         }
-        return nil
+        card.presentDetails(from: self, fullSheet: fullSheet, onDismiss: onDismiss)
     }
 
     override func layoutSubviews() {
@@ -523,7 +506,54 @@ final class VocabFlashcardView: UIView {
     }
 }
 
-extension VocabFlashcardView: StackableFlashcard {}
+extension VocabFlashcardView: DetailsPresentingFlashcard {}
+
+/// A stack card that can open its word's dictionary entry (button or swipe up).
+protocol DetailsPresentingFlashcard: StackableFlashcard {
+    func openDetails(fullSheet: Bool, onDismiss: (() -> Void)?)
+}
+
+extension VocabFlashcard {
+    /// iPad only (regular width): a narrow sheet pinned bottom-right instead of a wide
+    /// form sheet. iPhone keeps the standard full-width sheet.
+    private static let iPadDetailsSheetStyle = FloatingSheetStyle(corner: .bottomRight, edgeMargin: 16)
+
+    /// Opens this word's dictionary sheet from the view controller hosting `view`.
+    /// Calls `onDismiss` right away if nothing could be presented.
+    func presentDetails(from view: UIView, fullSheet: Bool, onDismiss: (() -> Void)?) {
+        let surface = japanese.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !surface.isEmpty, let presenter = view.nearestFlashcardHostViewController() else {
+            onDismiss?()
+            return
+        }
+        let trimmedSentence = sentence?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        WordDictionaryDetailSheetPresenter.present(
+            surface: surface,
+            sentence: trimmedSentence.isEmpty ? storedContext?.line : trimmedSentence,
+            glossFraming: .word,
+            storedContext: storedContext,
+            sourceTitle: storedContext?.source,
+            lineEnglish: storedContext?.lineEnglish,
+            fullSheet: fullSheet,
+            floating: Self.iPadDetailsSheetStyle,
+            onDismiss: onDismiss,
+            from: presenter
+        )
+    }
+}
+
+private extension UIView {
+    func nearestFlashcardHostViewController() -> UIViewController? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let viewController = current as? UIViewController {
+                return viewController
+            }
+            responder = current.next
+        }
+        return nil
+    }
+}
 
 extension FlashcardStackView {
     func setDeck(_ deck: [VocabFlashcard]) {

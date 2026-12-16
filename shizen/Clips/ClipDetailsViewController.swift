@@ -66,6 +66,13 @@ final class ClipDetailsViewController: UITableViewController {
     private var hasRated = false
     #if DEBUG
     private var copiedStudioLink = false
+    /// This clip as a list row, for opening it in Clip Replay.
+    private let replaySummary: ClipSummary
+
+    private enum DebugRow: CaseIterable {
+        case copyStudioLink
+        case clipReplay
+    }
     #endif
 
     private let titleCell = ClipDetailsTitleCell()
@@ -92,6 +99,9 @@ final class ClipDetailsViewController: UITableViewController {
     ) {
         details = ClipDetails(payload: payload)
         self.saveSummary = saveSummary
+        #if DEBUG
+        replaySummary = saveSummary ?? ClipSummary(payload: payload)
+        #endif
         self.onSelectClip = onSelectClip
         self.onPlayAll = onPlayAll
         super.init(style: .insetGrouped)
@@ -251,7 +261,7 @@ final class ClipDetailsViewController: UITableViewController {
         case .links: linkRows.count
         case .feedback: feedbackRows.count
         #if DEBUG
-        case .debug: 1
+        case .debug: DebugRow.allCases.count
         #endif
         }
     }
@@ -372,8 +382,14 @@ final class ClipDetailsViewController: UITableViewController {
         #if DEBUG
         case .debug:
             var content = UIListContentConfiguration.cell()
-            content.text = copiedStudioLink ? "Copied Studio Link" : "Copy Studio Link"
-            content.image = UIImage(systemName: copiedStudioLink ? "checkmark" : "doc.on.doc")
+            switch DebugRow.allCases[indexPath.row] {
+            case .copyStudioLink:
+                content.text = copiedStudioLink ? "Copied Studio Link" : "Copy Studio Link"
+                content.image = UIImage(systemName: copiedStudioLink ? "checkmark" : "doc.on.doc")
+            case .clipReplay:
+                content.text = "Open in Clip Replay"
+                content.image = UIImage(systemName: "video")
+            }
             return actionCell(content, at: indexPath)
         #endif
         }
@@ -455,12 +471,29 @@ final class ClipDetailsViewController: UITableViewController {
             )
         #if DEBUG
         case .debug:
-            UIPasteboard.general.string = details.studioLink
-            copiedStudioLink = true
-            tableView.reloadRows(at: [indexPath], with: .none)
+            switch DebugRow.allCases[indexPath.row] {
+            case .copyStudioLink:
+                UIPasteboard.general.string = details.studioLink
+                copiedStudioLink = true
+                tableView.reloadRows(at: [indexPath], with: .none)
+            case .clipReplay:
+                openClipReplay()
+            }
         #endif
         }
     }
+
+    #if DEBUG
+    /// Closes the sheet and pushes the recording stage on the stack the sheet came from.
+    private func openClipReplay() {
+        let presenter = navigationController?.presentingViewController ?? presentingViewController
+        let stack = (presenter as? UINavigationController) ?? presenter?.navigationController
+        let replay = ClipRecordingViewController(clip: replaySummary)
+        dismiss(animated: true) {
+            stack?.pushViewController(replay, animated: true)
+        }
+    }
+    #endif
 
     /// Long-press the title to copy it (or its English).
     override func tableView(

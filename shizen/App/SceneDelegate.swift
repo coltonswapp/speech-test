@@ -24,7 +24,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let root = UINavigationController(rootViewController: MainViewController())
         window?.rootViewController = root
         window?.makeKeyAndVisible()
+        #if DEBUG
         TempNaturalPreviewDriver.run(from: root) // TEMP-PREVIEW
+        #endif
         ExplosionManager.prepare(windowScene: windowScene)
         ExplosionManager.emojis = ExperimentSettings.explosionEmojis
         DialogueScenarioCollectionCatalog.prefetchConfiguredCollections()
@@ -65,7 +67,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
-        // Called as the scene transitions from the background to the foreground.
+        AuthService.shared.validateSession()
+        Task { await SubscriptionService.refresh() }
+        if let uid = AuthService.shared.userId, OnboardingStore.pendingProfile(for: uid) != nil {
+            Task { await UserProfileStore.shared.flushSavedBufferIfNeeded() }
+        }
         // Use this method to undo the changes made on entering the background.
     }
 

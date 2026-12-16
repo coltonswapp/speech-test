@@ -426,7 +426,7 @@ final class DialogueQuizViewController: UIViewController {
         let bottomInset = nestedPagingBottomContentInset
             + Self.scrollBottomContentInsetExtra
         let inset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
-        let indicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
+        let indicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: nestedPagingBottomContentInset, right: 0)
         for page in questionPages {
             page.scrollView.contentInset = inset
             page.scrollView.verticalScrollIndicatorInsets = indicatorInsets

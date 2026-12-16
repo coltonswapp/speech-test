@@ -20,6 +20,11 @@ enum PurchaseAnalytics {
 
     private static let lastStateKey = "analytics.purchase.lastEntitlementState"
 
+    /// Forgets the last entitlement state, for account deletion.
+    static func clearLastState() {
+        UserDefaults.standard.removeObject(forKey: lastStateKey)
+    }
+
     /// Reports an entitlement turning active: `trial_started` for a trial period, `purchased` otherwise.
     /// A trial that converts to paid (trial → normal) also reports `purchased`. Repeat updates with the
     /// same state report nothing. State is on-device, so a reinstall + restore can report once more.

@@ -7,6 +7,7 @@ import UIKit
 
 /// Full-width CTA with blue (Check) and yellow (Next) style presets, plus
 /// `secondary` (secondary system background) and `tertiary` (no background) for lower-emphasis actions.
+/// `blueTinted` is the secondary partner for a `.blue` button: a light blue wash with a blue title.
 final class PrimaryButton: UIButton {
 
     static let preferredHeight: CGFloat = 55
@@ -20,6 +21,7 @@ final class PrimaryButton: UIButton {
 
     enum Style {
         case blue
+        case blueTinted
         case yellow
         case secondary
         case tertiary
@@ -87,6 +89,21 @@ final class PrimaryButton: UIButton {
                 disabledBackgroundColor: UIColor(red: 168 / 255, green: 184 / 255, blue: 201 / 255, alpha: 1),
                 disabledTitleColor: UIColor(red: 244 / 255, green: 247 / 255, blue: 250 / 255, alpha: 1)
             )
+        case .blueTinted:
+            Appearance(
+                backgroundColor: blueTintedFill(lightAlpha: 0.12, darkAlpha: 0.2),
+                titleColor: UIColor { traits in
+                    traits.userInterfaceStyle == .dark
+                        ? UIColor(red: 92 / 255, green: 178 / 255, blue: 255 / 255, alpha: 1)
+                        : UIColor(red: 0 / 255, green: 118 / 255, blue: 214 / 255, alpha: 1)
+                },
+                strokeColor: .clear,
+                strokeWidth: 0,
+                cornerRadius: 14,
+                highlightedBackgroundColor: blueTintedFill(lightAlpha: 0.2, darkAlpha: 0.3),
+                disabledBackgroundColor: .tertiarySystemFill,
+                disabledTitleColor: .tertiaryLabel
+            )
         case .yellow:
             Appearance(
                 backgroundColor: UIColor(red: 253 / 255, green: 200 / 255, blue: 1 / 255, alpha: 1),
@@ -120,6 +137,14 @@ final class PrimaryButton: UIButton {
                 disabledBackgroundColor: .clear,
                 disabledTitleColor: .tertiaryLabel
             )
+        }
+    }
+
+    /// The `.blue` fill as a translucent wash; a touch stronger in dark mode so it doesn't vanish.
+    private static func blueTintedFill(lightAlpha: CGFloat, darkAlpha: CGFloat) -> UIColor {
+        UIColor { traits in
+            UIColor(red: 1 / 255, green: 140 / 255, blue: 253 / 255, alpha: 1)
+                .withAlphaComponent(traits.userInterfaceStyle == .dark ? darkAlpha : lightAlpha)
         }
     }
 

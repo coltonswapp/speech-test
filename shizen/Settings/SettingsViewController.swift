@@ -20,6 +20,7 @@ final class SettingsViewController: UIViewController {
 
     private nonisolated enum Section: String, Hashable, Sendable, CaseIterable {
         case account = "Account"
+        case progress = "Progress"
         case general = "General"
         case learning = "Learning"
         case support = "Support"
@@ -97,19 +98,34 @@ final class SettingsViewController: UIViewController {
 
     private nonisolated enum Item: Hashable, Sendable {
         case account(title: String, subtitle: String, isSignedIn: Bool)
+        /// Shizen Pro: the paywall without a plan, the membership screen with one.
+        case membership(isEntitled: Bool, isTrial: Bool)
+        /// Profile's stat tiles. Taps through to Profile for the per-level breakdown.
+        case progressStats(stars: Int, scenes: Int, days: Int?)
+        case feedLevel(Int?)
+        case savedClips(count: Int)
+        case newCardsPerDay(Int)
+        /// Saved words out to Anki, Quizlet, Bunpro or Renshuu. Only with saved words.
+        case exportFlashcards(count: Int)
         case sounds
         case permissions
         case clearAudioCache(subtitle: String)
+        /// The current version's changelog. Only when whats_new.json has items for it.
+        case whatsNew(version: String)
+        /// Kana and Grammar: Debug builds only until they ship.
         case learning(LearningRow)
         case rateApp
         case website
+        case debugUnlockLessons
+        /// Clears every seen one-time feature tip so they show again.
+        case debugResetTips
         case debugLink(DebugLink, subtitle: String)
     }
 
     private nonisolated enum DebugDestination: Int, CaseIterable, Hashable, Sendable {
         case onboarding
-        case listenFirstOnboarding
         case immersionOnboarding
+        case immersionV2
         case textToSpeech
         case kanaLearningFlow
         case kanaProgressPath
@@ -121,6 +137,7 @@ final class SettingsViewController: UIViewController {
         case katakanaChart
         case flashcards
         case savedVocabulary
+        case flashcardCreateFlow
         case lemmaResolution
         case kanaSpelling
         case kanaListenSpelling
@@ -154,12 +171,16 @@ final class SettingsViewController: UIViewController {
         case teamNote
         case teamNoteHana
         case sentenceScrub
+        case whatsNew
+        case gestureCoach
+        case verticalOnboarding
 
         var title: String {
             switch self {
             case .onboarding: return "Auth + onboarding"
-            case .listenFirstOnboarding: return "Listening-first onboarding v2"
             case .immersionOnboarding: return "Immersion-first onboarding"
+            case .immersionV2: return "Immersion-first onboarding v2"
+            case .verticalOnboarding: return "Immersion · Swipe-up methods"
             case .textToSpeech: return "Text to Speech"
             case .kanaLearningFlow: return "Kana learning flow"
             case .kanaProgressPath: return "Kana progress path"
@@ -171,6 +192,7 @@ final class SettingsViewController: UIViewController {
             case .katakanaChart: return "Katakana chart"
             case .flashcards: return "Flashcards"
             case .savedVocabulary: return "Saved vocabulary"
+            case .flashcardCreateFlow: return "Create flashcard flow"
             case .lemmaResolution: return "Lemma resolution"
             case .kanaSpelling: return "Kana spelling"
             case .kanaListenSpelling: return "Listen & spell"
@@ -204,14 +226,17 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "Team note"
             case .teamNoteHana: return "Team note · Hana"
             case .sentenceScrub: return "Breakdown"
-            }
+            case .whatsNew: return "What's New"
+            case .gestureCoach: return "Gesture coach"
+        }
         }
 
         var subtitle: String {
             switch self {
             case .onboarding: return "Landing stubs · survey / slider / listening quiz · placeholder demos"
-            case .listenFirstOnboarding: return "Payoff first · one shared conversation · unsquash · tap to skip · resumes"
             case .immersionOnboarding: return "Krashen pitch · lessons + clips · daily minutes · promise · paywall · welcome"
+            case .immersionV2: return "Your why · hear it in context · stories + clips · a year of listening"
+            case .verticalOnboarding: return "Your goal · scroll down to a story · scroll down to a clip · promise + reminder"
             case .textToSpeech: return "Stream OpenAI TTS · sentence chunks · lyrics"
             case .kanaLearningFlow: return "Progress tiles · hiragana & katakana lessons · SRS"
             case .kanaProgressPath: return "Row-by-row hiragana lessons · SRS · chart"
@@ -223,6 +248,7 @@ final class SettingsViewController: UIViewController {
             case .katakanaChart: return "Manual-layout gojūon reference"
             case .flashcards: return "Swipe right · know it / left · review"
             case .savedVocabulary: return "Words saved from Breakdown and the dictionary"
+            case .flashcardCreateFlow: return "Card preview · pick a form · fly to the island"
             case .lemmaResolution: return "Verb forms → dictionary headword · romaji · regression check"
             case .kanaSpelling: return "Tap tiles to spell the target word"
             case .kanaListenSpelling: return "Hear the word, then spell it in kana"
@@ -256,14 +282,17 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "Pre-paywall letter from the team · Continue opens the paywalls"
             case .teamNoteHana: return "Same note told by Hana in chat bubbles · Continue opens the paywalls"
             case .sentenceScrub: return "Sentence view · この桜は何色ですか？"
-            }
+            case .whatsNew: return "Feature changelog sheet, then review invite"
+            case .gestureCoach: return "Sheet that teaches line swipes, then hold-and-drag multi-select"
+        }
         }
 
         var symbolName: String {
             switch self {
             case .onboarding: return "person.crop.circle.badge.checkmark"
-            case .listenFirstOnboarding: return "ear.badge.waveform"
             case .immersionOnboarding: return "play.rectangle.on.rectangle"
+            case .immersionV2: return "heart.text.square"
+            case .verticalOnboarding: return "arrow.up.square"
             case .textToSpeech: return "waveform"
             case .kanaLearningFlow: return "square.grid.2x2"
             case .kanaProgressPath: return "point.topleft.down.curvedto.point.bottomright.up"
@@ -275,6 +304,7 @@ final class SettingsViewController: UIViewController {
             case .katakanaChart: return "textformat.characters.dottedunderline"
             case .flashcards: return "rectangle.stack"
             case .savedVocabulary: return "folder.badge.plus"
+            case .flashcardCreateFlow: return "rectangle.stack.badge.plus"
             case .lemmaResolution: return "text.badge.checkmark"
             case .kanaSpelling: return "character.cursor.ibeam"
             case .kanaListenSpelling: return "ear"
@@ -308,7 +338,9 @@ final class SettingsViewController: UIViewController {
             case .teamNote: return "envelope.open"
             case .teamNoteHana: return "bubble.left.and.text.bubble.right"
             case .sentenceScrub: return "text.magnifyingglass"
-            }
+            case .whatsNew: return "sparkle"
+            case .gestureCoach: return "hand.draw"
+        }
         }
     }
 
@@ -328,9 +360,33 @@ final class SettingsViewController: UIViewController {
             name: AuthService.userDidChangeNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(membershipDidChange),
+            name: ProMembership.didChangeNotification,
+            object: nil
+        )
+        // Progress and the Learning rows can change from other tabs while Settings is open.
+        for name in [
+            DialogueProgressStore.didChange,
+            SavedClipStore.didChangeNotification,
+            ClipFeedLevel.didChange,
+            VocabReviewSettings.didChange,
+            SavedVocabularyStore.didChangeNotification,
+        ] {
+            NotificationCenter.default.addObserver(self, selector: #selector(learningDataDidChange), name: name, object: nil)
+        }
+    }
+
+    @objc private func learningDataDidChange() {
+        applySnapshot()
     }
 
     @objc private func authUserDidChange() {
+        applySnapshot()
+    }
+
+    @objc private func membershipDidChange() {
         applySnapshot()
     }
 
@@ -342,8 +398,8 @@ final class SettingsViewController: UIViewController {
     // MARK: - Collection view
 
     private func configureCollectionView() {
-        let layout = UICollectionViewCompositionalLayout { [weak self] _, environment in
-            self?.listSection(environment: environment)
+        let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
+            self?.listSection(environment: environment, section: self?.dataSource?.sectionIdentifier(for: index))
                 ?? Self.plainListSection(environment: environment)
         }
 
@@ -374,9 +430,14 @@ final class SettingsViewController: UIViewController {
         ])
     }
 
-    private func listSection(environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+    private func listSection(environment: NSCollectionLayoutEnvironment, section: Section?) -> NSCollectionLayoutSection {
         var listConfiguration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         listConfiguration.headerMode = .supplementary
+        if section == .progress {
+            // The stat tiles bring their own backgrounds, as in Profile.
+            listConfiguration.backgroundColor = .clear
+            listConfiguration.showsSeparators = false
+        }
         let section = NSCollectionLayoutSection.list(
             using: listConfiguration,
             layoutEnvironment: environment
@@ -460,6 +521,65 @@ final class SettingsViewController: UIViewController {
                 accessories: [.disclosureIndicator()]
             )
 
+        case .membership(let isEntitled, let isTrial):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Shizen Pro",
+                subtitle: isEntitled ? "Thanks for subscribing" : "Unlock every lesson and clip",
+                symbolName: "crown",
+                accessories: [
+                    .label(text: isEntitled ? (isTrial ? "Trial" : "Active") : "Upgrade"),
+                    .disclosureIndicator(),
+                ]
+            )
+
+        case .progressStats(let stars, let scenes, let days):
+            cell.contentConfiguration = ProfileStatsContentConfiguration(
+                stars: stars,
+                scenesCompleted: scenes,
+                daysSinceJoining: days
+            )
+            cell.accessories = []
+            cell.backgroundConfiguration = .clear()
+            cell.accessibilityTraits = .button
+            cell.accessibilityHint = "Opens your profile"
+
+        case .feedLevel(let level):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Clip Level",
+                subtitle: nil,
+                symbolName: "chart.bar",
+                accessories: [.label(text: ClipFeedLevel.title(for: level)), .disclosureIndicator()]
+            )
+
+        case .savedClips(let count):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Saved Clips",
+                subtitle: nil,
+                symbolName: "bookmark",
+                accessories: [.label(text: "\(count)"), .disclosureIndicator()]
+            )
+
+        case .newCardsPerDay(let count):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "New Cards per Day",
+                subtitle: nil,
+                symbolName: "rectangle.stack.badge.plus",
+                accessories: [.label(text: "\(count)"), .disclosureIndicator()]
+            )
+
+        case .exportFlashcards(let count):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Export Flashcards",
+                subtitle: "Anki, Quizlet, Bunpro or Renshuu",
+                symbolName: "square.and.arrow.up",
+                accessories: [.label(text: "\(count)"), .disclosureIndicator()]
+            )
+
         case .sounds:
             SettingsMenuStyle.apply(
                 to: cell,
@@ -484,6 +604,15 @@ final class SettingsViewController: UIViewController {
                 title: "Clear Audio Cache",
                 subtitle: subtitle,
                 symbolName: "arrow.clockwise",
+                accessories: [.disclosureIndicator()]
+            )
+
+        case .whatsNew(let version):
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "What's New",
+                subtitle: "Highlights in version \(version)",
+                symbolName: "sparkles",
                 accessories: [.disclosureIndicator()]
             )
 
@@ -514,6 +643,24 @@ final class SettingsViewController: UIViewController {
                 accessories: [.disclosureIndicator()]
             )
 
+        case .debugUnlockLessons:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Unlock all lessons",
+                subtitle: "Lesson path and scenes ignore locks",
+                symbolName: "lock.open",
+                accessories: [debugUnlockSwitchAccessory()]
+            )
+
+        case .debugResetTips:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Reset tips",
+                subtitle: "Show the one-time feature tips again",
+                symbolName: "lightbulb",
+                accessories: []
+            )
+
         case .debugLink(let link, let subtitle):
             SettingsMenuStyle.apply(
                 to: cell,
@@ -523,6 +670,17 @@ final class SettingsViewController: UIViewController {
                 accessories: [.disclosureIndicator()]
             )
         }
+    }
+
+    private func debugUnlockSwitchAccessory() -> UICellAccessory {
+        let toggle = UISwitch()
+        toggle.onTintColor = Colors.brandYellow
+        toggle.isOn = ExperimentSettings.debugUnlockAllLessons
+        toggle.addAction(UIAction { action in
+            guard let toggle = action.sender as? UISwitch else { return }
+            ExperimentSettings.debugUnlockAllLessons = toggle.isOn
+        }, for: .valueChanged)
+        return .customView(configuration: .init(customView: toggle, placement: .trailing()))
     }
 
     private func soundsSwitchAccessory() -> UICellAccessory {
@@ -538,13 +696,15 @@ final class SettingsViewController: UIViewController {
 
     private func applySnapshot() {
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        var sections: [Section] = [.account, .general, .learning, .support]
+        let account = AuthService.shared.account
+        var sections: [Section] = [.account]
+        if account.isSignedIn { sections.append(.progress) }
+        sections += [.learning, .general, .support]
         #if DEBUG
         sections.append(.debug)
         #endif
         snapshot.appendSections(sections)
 
-        let account = AuthService.shared.account
         snapshot.appendItems(
             [
                 .account(
@@ -555,18 +715,43 @@ final class SettingsViewController: UIViewController {
             ],
             toSection: .account
         )
-        snapshot.appendItems(
-            [
-                .sounds,
-                .permissions,
-                .clearAudioCache(subtitle: audioCacheSubtitle()),
-            ],
-            toSection: .general
-        )
-        snapshot.appendItems(LearningRow.allCases.map(Item.learning), toSection: .learning)
+        if account.isSignedIn {
+            snapshot.appendItems(
+                [.membership(isEntitled: ProMembership.isEntitled, isTrial: ProMembership.state == .trial)],
+                toSection: .account
+            )
+        }
+        var generalItems: [Item] = []
+        if let (_, version) = WhatsNewFlowPresenter.currentRelease() {
+            generalItems.append(.whatsNew(version: version.featureKey))
+        }
+        generalItems += [
+            .sounds,
+            .permissions,
+            .clearAudioCache(subtitle: audioCacheSubtitle()),
+        ]
+        snapshot.appendItems(generalItems, toSection: .general)
+        if account.isSignedIn {
+            let stats = ProfileProgressSummary.stats()
+            snapshot.appendItems(
+                [.progressStats(stars: stats.stars, scenes: stats.scenesCompleted, days: stats.daysSinceJoining)],
+                toSection: .progress
+            )
+        }
+        var learningItems: [Item] = [.feedLevel(ClipFeedLevel.level)]
+        let savedClips = SavedClipStore.shared
+        if savedClips.isAvailable { learningItems.append(.savedClips(count: savedClips.count)) }
+        learningItems.append(.newCardsPerDay(VocabReviewSettings.newCardsPerDay))
+        let savedWordCount = Self.allSavedWords().count
+        if savedWordCount > 0 { learningItems.append(.exportFlashcards(count: savedWordCount)) }
+        #if DEBUG
+        learningItems += LearningRow.allCases.map(Item.learning)
+        #endif
+        snapshot.appendItems(learningItems, toSection: .learning)
         snapshot.appendItems([.rateApp, .website], toSection: .support)
 
         #if DEBUG
+        snapshot.appendItems([.debugUnlockLessons, .debugResetTips], toSection: .debug)
         snapshot.appendItems(
             DebugLink.allCases.map { link in
                 Item.debugLink(link, subtitle: debugLinkSubtitle(link))
@@ -727,6 +912,12 @@ final class SettingsViewController: UIViewController {
                         subtitle: "Search · filter by tag · play results as a feed",
                         symbolName: "number"
                     ),
+                    SettingsMenuItem(
+                        id: "clip-replay",
+                        title: "Clip Replay",
+                        subtitle: "TikTok stage · bubbles or clip player · record mode",
+                        symbolName: "video"
+                    ),
                 ]
             }
         case .speaking:
@@ -746,6 +937,7 @@ final class SettingsViewController: UIViewController {
                 self?.debugItems([
                     .flashcards,
                     .savedVocabulary,
+                    .flashcardCreateFlow,
                     .lemmaResolution,
                     .sentenceScrub,
                     .kanjiDecomposition,
@@ -758,9 +950,12 @@ final class SettingsViewController: UIViewController {
         case .playground:
             pushDetailList(title: link.title) { [weak self] in
                 self?.debugItems([
+                    .gestureCoach,
+                    .whatsNew,
                     .onboarding,
-                    .listenFirstOnboarding,
                     .immersionOnboarding,
+                    .immersionV2,
+                    .verticalOnboarding,
                     .stageLayouts,
                     .pillField,
                     .spanHighlight,
@@ -847,21 +1042,47 @@ final class SettingsViewController: UIViewController {
 
     // MARK: - Selection
 
-    private func handleSelection(_ item: Item) {
+    private func handleSelection(_ item: Item, sourceView: UIView?) {
         switch item {
+        case .progressStats:
+            navigationController?.pushViewController(UserProfileViewController(), animated: true)
+        case .feedLevel:
+            chooseFeedLevel(sourceView: sourceView)
+        case .savedClips:
+            navigationController?.pushViewController(ClipQueryListViewController(query: .saved), animated: true)
+        case .newCardsPerDay:
+            chooseNewCardsPerDay(sourceView: sourceView)
+        case .exportFlashcards:
+            chooseExportFolder(sourceView: sourceView)
         case .account(_, _, let isSignedIn):
             if isSignedIn {
                 navigationController?.pushViewController(UserProfileViewController(), animated: true)
             } else {
                 let presenter = navigationController ?? self
-                presenter.present(AuthLandingViewController.makeLoginSheet(), animated: true)
+                let sheet = AuthLandingViewController.makeLoginSheet { [weak self] in
+                    // Return to Main so the same sign-up gate runs as on first launch.
+                    self?.navigationController?.popToRootViewController(animated: false)
+                }
+                presenter.present(sheet, animated: true)
             }
-        case .sounds:
+        case .membership(let isEntitled, _):
+            let presenter = navigationController ?? self
+            if isEntitled {
+                presenter.present(ProMembershipViewController(), animated: true)
+            } else {
+                ProGate.presentUpgrade(from: presenter, placement: .settings)
+            }
+        case .sounds, .debugUnlockLessons:
             break
+        case .debugResetTips:
+            FeatureTips.resetAll()
+            ToastManager.shared.showBanner(symbol: "lightbulb", text: "Tips reset")
         case .permissions:
             openSystemSettings()
         case .clearAudioCache:
             presentClearAudioCacheConfirmation()
+        case .whatsNew:
+            WhatsNewFlowPresenter.presentFromSettings(from: navigationController ?? self)
         case .learning(let row):
             openLearning(row)
         case .rateApp:
@@ -893,12 +1114,100 @@ final class SettingsViewController: UIViewController {
             navigationController?.pushViewController(ClipExplorerViewController(), animated: true)
         case "clip-link":
             navigationController?.pushViewController(ClipLinkViewController(), animated: true)
+        case "clip-replay":
+            navigationController?.pushViewController(ClipRecordingListViewController.make(), animated: true)
         default:
             guard item.id.hasPrefix("debug-"),
                   let raw = Int(item.id.dropFirst("debug-".count)),
                   let row = DebugDestination(rawValue: raw) else { return }
             handleDebugSelection(row)
         }
+    }
+
+    // MARK: - Learning preferences (moved from Profile)
+
+    private func chooseFeedLevel(sourceView: UIView?) {
+        let current = ClipFeedLevel.level
+        let sheet = UIAlertController(
+            title: "Clip Level",
+            message: "Your clip feed shows clips at this level first. Once you’ve watched them all, it moves on to the next level up.",
+            preferredStyle: .actionSheet
+        )
+        let choices: [Int?] = ClipFeedLevel.options + [nil]
+        for option in choices {
+            let name = ClipFeedLevel.title(for: option)
+            sheet.addAction(UIAlertAction(title: option == current ? "\(name) ✓" : name, style: .default) { _ in
+                // `ClipFeedLevel.didChange` refreshes the row.
+                ClipFeedLevel.setLevel(option, reason: "settings")
+            })
+        }
+        presentActionSheet(sheet, from: sourceView)
+    }
+
+    private func chooseNewCardsPerDay(sourceView: UIView?) {
+        let current = VocabReviewSettings.newCardsPerDay
+        let sheet = UIAlertController(
+            title: "New Cards per Day",
+            message: "How many saved words enter review each day. Due reviews always come first.",
+            preferredStyle: .actionSheet
+        )
+        for option in VocabReviewSettings.newCardsPerDayOptions {
+            sheet.addAction(UIAlertAction(title: option == current ? "\(option) ✓" : "\(option)", style: .default) { _ in
+                // `VocabReviewSettings.didChange` refreshes the row.
+                VocabReviewSettings.newCardsPerDay = option
+            })
+        }
+        presentActionSheet(sheet, from: sourceView)
+    }
+
+    // MARK: - Export flashcards (moved from the saved folder screen)
+
+    /// Every saved word once, newest first. A word saved to two folders exports once.
+    private static func allSavedWords() -> [SavedVocabularyItem] {
+        var seen = Set<String>()
+        return SavedVocabularyStore.shared.folders()
+            .flatMap(\.items)
+            .sorted { $0.createdAt > $1.createdAt }
+            .filter { seen.insert("\($0.surface)\u{1F}\($0.reading ?? "")").inserted }
+    }
+
+    /// All saved words, or one folder, then the export sheet.
+    private func chooseExportFolder(sourceView: UIView?) {
+        let all = Self.allSavedWords()
+        let folders = SavedVocabularyStore.shared.folders().filter { !$0.items.isEmpty }
+        // One folder holds everything: skip the question.
+        guard folders.count > 1 else {
+            presentExport(folder: folders.first?.name ?? "Saved vocabulary", items: all)
+            return
+        }
+        let sheet = UIAlertController(title: "Export Flashcards", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "All Flashcards (\(all.count))", style: .default) { [weak self] _ in
+            self?.presentExport(folder: "All flashcards", items: all)
+        })
+        for folder in folders {
+            sheet.addAction(UIAlertAction(title: "\(folder.name) (\(folder.items.count))", style: .default) { [weak self] _ in
+                self?.presentExport(folder: folder.name, items: folder.items)
+            })
+        }
+        presentActionSheet(sheet, from: sourceView)
+    }
+
+    private func presentExport(folder: String, items: [SavedVocabularyItem]) {
+        guard !items.isEmpty else { return }
+        let export = VocabularyExportViewController(folder: folder, items: items)
+        let sheet = UINavigationController(rootViewController: export)
+        sheet.modalPresentationStyle = .pageSheet
+        sheet.sheetPresentationController?.prefersGrabberVisible = true
+        present(sheet, animated: true)
+    }
+
+    private func presentActionSheet(_ sheet: UIAlertController, from sourceView: UIView?) {
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if let popover = sheet.popoverPresentationController, let sourceView {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true)
     }
 
     private func openLearning(_ row: LearningRow) {
@@ -990,10 +1299,12 @@ final class SettingsViewController: UIViewController {
         switch row {
         case .onboarding:
             presentOnboardingPlayground()
-        case .listenFirstOnboarding:
-            present(ListenFirstOnboardingHostController(), animated: true)
         case .immersionOnboarding:
             present(ImmersionOnboardingHostController(), animated: true)
+        case .immersionV2:
+            present(ImmersionOnboardingHostController(previewSteps: { ImmersionV2.makeSteps(session: $0) }), animated: true)
+        case .verticalOnboarding:
+            present(ImmersionOnboardingHostController(previewSteps: { ImmersionVerticalOnboarding.makeSteps(session: $0) }), animated: true)
         case .textToSpeech:
             navigationController?.pushViewController(
                 TextToSpeechExperimentViewController(),
@@ -1026,6 +1337,11 @@ final class SettingsViewController: UIViewController {
         case .savedVocabulary:
             navigationController?.pushViewController(
                 SavedVocabularyListViewController(folderID: SavedVocabularyStore.inboxID),
+                animated: true
+            )
+        case .flashcardCreateFlow:
+            navigationController?.pushViewController(
+                FlashcardCreateFlowExperimentViewController(),
                 animated: true
             )
         case .lemmaResolution:
@@ -1167,6 +1483,12 @@ final class SettingsViewController: UIViewController {
                 ),
                 animated: true
             )
+        case .whatsNew:
+            #if DEBUG
+            WhatsNewFlowPresenter.presentPreview(from: navigationController ?? self)
+            #endif
+        case .gestureCoach:
+            (navigationController ?? self).present(GestureCoachViewController.makeSheet(), animated: true)
         }
     }
 
@@ -1272,7 +1594,7 @@ extension SettingsViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
-        handleSelection(item)
+        handleSelection(item, sourceView: collectionView.cellForItem(at: indexPath))
     }
 }
 

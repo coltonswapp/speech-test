@@ -357,6 +357,7 @@ final class DialogueContentQANoteViewController: UIViewController, UITextViewDel
             presentation.detents = [.medium(), .large()]
             presentation.selectedDetentIdentifier = .large
             presentation.prefersGrabberVisible = true
+            presentation.applySolidNonLargeBackground(ExperimentPalette.pageBackground)
         }
         presenter.present(sheet, animated: true)
     }

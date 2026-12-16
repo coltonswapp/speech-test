@@ -387,6 +387,7 @@ final class LLMFeedbackRow: UIView {
             ]
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            sheet.applySolidNonLargeBackground()
         }
         presenter.present(nav, animated: true)
     }

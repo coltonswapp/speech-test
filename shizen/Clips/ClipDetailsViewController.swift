@@ -152,6 +152,7 @@ final class ClipDetailsViewController: UITableViewController {
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
+            sheet.applySolidNonLargeBackground()
         }
         return nav
     }

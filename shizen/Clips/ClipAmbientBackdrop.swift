@@ -11,7 +11,6 @@
 //  showed nothing over it.
 //
 
-import CoreImage
 import UIKit
 
 // MARK: - Settings
@@ -167,7 +166,6 @@ final class ClipAmbientBackdropView: UIView {
     /// A view (not a bare layer) so its frame animates inside detent snap animations.
     private let coverageMask = ClipAmbientGradientView()
     private var thumbnailVideoID: String?
-    private var rawThumbnail: UIImage?
     private var thumbnailTask: Task<Void, Never>?
     private var lastSourceFrame: CGRect?
     /// Side-by-side layout: the glow stays left of this x, fading out horizontally.
@@ -209,7 +207,7 @@ final class ClipAmbientBackdropView: UIView {
     /// Re-reads `ClipAmbientSettings` (live while tuning).
     func applySettings() {
         let blurRadius = CGFloat(ClipAmbientSettings[.blurRadius])
-        renderThumbnail()
+        thumbnail.layer.filters = blurRadius > 0 ? Self.gaussianBlur(radius: blurRadius).map { [$0] } : nil
         glow.alpha = CGFloat(ClipAmbientSettings[.opacity])
         wash.backgroundColor = ExperimentPalette.pageBackground
             .withAlphaComponent(CGFloat(ClipAmbientSettings[.washAlpha]))
@@ -248,24 +246,16 @@ final class ClipAmbientBackdropView: UIView {
         coverageMask.setFade(start: Double((covered - fade) / covered))
     }
 
-    /// Shows `rawThumbnail` blurred by the current `blurRadius` (Core Image, so no private filter).
-    private func renderThumbnail() {
-        guard let rawThumbnail else { return }
-        let radius = CGFloat(ClipAmbientSettings[.blurRadius])
-        thumbnail.image = radius > 0 ? Self.blurred(rawThumbnail, radius: radius, viewWidth: thumbnail.bounds.width) : rawThumbnail
-    }
-
-    private static let ciContext = CIContext()
-
-    /// `radius` is in view points; scaled to the image's pixels so the look matches the view's size.
-    private static func blurred(_ image: UIImage, radius: CGFloat, viewWidth: CGFloat) -> UIImage {
-        guard let input = CIImage(image: image) else { return image }
-        let scale = viewWidth > 0 ? input.extent.width / viewWidth : 1
-        let output = input.clampedToExtent()
-            .applyingGaussianBlur(sigma: Double(radius * scale))
-            .cropped(to: input.extent)
-        guard let cg = ciContext.createCGImage(output, from: input.extent) else { return image }
-        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
+    /// `CAFilter(type: "gaussianBlur")` (private), or nil if unavailable.
+    private static func gaussianBlur(radius: CGFloat) -> NSObject? {
+        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
+        let selector = NSSelectorFromString("filterWithType:")
+        guard filterClass.responds(to: selector),
+              let filter = filterClass.perform(selector, with: "gaussianBlur")?.takeUnretainedValue() as? NSObject
+        else { return nil }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        return filter
     }
 
     /// YouTube's hqdefault frame, cropped to the player like the poster.
@@ -274,8 +264,7 @@ final class ClipAmbientBackdropView: UIView {
         thumbnailVideoID = videoID
         thumbnailTask?.cancel()
         if let image = ClipThumbnail.cached(videoID: videoID) {
-            rawThumbnail = image
-            renderThumbnail()
+            thumbnail.image = image
             return
         }
         thumbnailTask = Task { @MainActor [weak self] in
@@ -283,8 +272,7 @@ final class ClipAmbientBackdropView: UIView {
                   !Task.isCancelled,
                   let self, self.thumbnailVideoID == videoID else { return }
             UIView.transition(with: self.thumbnail, duration: 0.3, options: .transitionCrossDissolve) {
-                self.rawThumbnail = image
-                self.renderThumbnail()
+                self.thumbnail.image = image
             }
         }
     }

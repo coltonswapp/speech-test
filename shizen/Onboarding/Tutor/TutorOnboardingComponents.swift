@@ -413,6 +413,7 @@ final class TutorBreakdownSheet: UINavigationController, UIAdaptivePresentationC
             sheet.selectedDetentIdentifier = .medium
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+            sheet.applySolidNonLargeBackground()
         }
         presentationController?.delegate = self
     }

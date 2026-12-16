@@ -125,6 +125,7 @@ final class FlashcardCreateFlowExperimentViewController: UIViewController {
             if let controller = sheet.sheetPresentationController {
                 controller.detents = [.medium(), .large()]
                 controller.prefersGrabberVisible = true
+                controller.applySolidNonLargeBackground(.systemGroupedBackground)
             }
             present(sheet, animated: true)
         }

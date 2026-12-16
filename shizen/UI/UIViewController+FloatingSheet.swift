@@ -111,8 +111,18 @@ extension UIViewController {
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
             sheet.prefersEdgeAttachedInCompactHeight = true
             sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+            // Solid, not Liquid Glass, at every height: with a `topMargin` even the tallest
+            // detent is custom, and iOS only turns sheets solid at `.large()`.
+            sheet.applySolidNonLargeBackground()
 
             if let corner {
+                sheet.setPrivateValueIfAvailable(corner.horizontalAlignment, forKey: "horizontalAlignment")
+                sheet.setPrivateValueIfAvailable(true, forKey: "wantsBottomAttached")
+                sheet.setPrivateValueIfAvailable(edgeMargin, forKey: "marginInRegularWidthRegularHeight")
+                // Bottom-attached counterpart of the public edge-attached width flag (KVC also
+                // finds an underscored `_setWidthFollows…:` setter under this key). Off, the
+                // sheet goes full width.
+                sheet.setPrivateValueIfAvailable(true, forKey: "widthFollowsPreferredContentSizeWhenBottomAttached")
                 // Public: a page sheet sizes to the readable width (936 pt in a 1210 pt window)
                 // and ignores `preferredContentSize`; off, the sheet follows `preferredContentSize`.
                 sheet.prefersPageSizing = false
@@ -145,5 +155,30 @@ extension UIViewController {
             systemItem: .close,
             primaryAction: UIAction { [weak nav] _ in nav?.dismiss(animated: true) }
         )
+    }
+}
+
+private extension NSObject {
+    /// KVC on a private property, skipped (instead of crashing) if this OS doesn't have it.
+    /// Checks the same places `setValue(_:forKey:)` looks: `setKey:`, `_setKey:`, then
+    /// the instance variables `_key`, `_isKey`, `key`, `isKey`.
+    func setPrivateValueIfAvailable(_ value: Any, forKey key: String) {
+        let capitalized = key.prefix(1).uppercased() + key.dropFirst()
+        let hasSetter = ["set\(capitalized):", "_set\(capitalized):"]
+            .contains { responds(to: NSSelectorFromString($0)) }
+        let hasIvar = ["_\(key)", "_is\(capitalized)", key, "is\(capitalized)"]
+            .contains { name in
+                var cls: AnyClass? = type(of: self)
+                while let current = cls {
+                    if class_getInstanceVariable(current, name) != nil { return true }
+                    cls = class_getSuperclass(current)
+                }
+                return false
+            }
+        guard hasSetter || (hasIvar && type(of: self).accessInstanceVariablesDirectly) else {
+            print("[FloatingSheet] \(type(of: self)) has no \(key); skipping it")
+            return
+        }
+        setValue(value, forKey: key)
     }
 }

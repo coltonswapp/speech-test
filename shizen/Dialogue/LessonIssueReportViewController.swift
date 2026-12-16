@@ -42,6 +42,7 @@ final class LessonIssueReportViewController: UIViewController, UITextViewDelegat
             presentation.detents = [.medium(), .large()]
             presentation.selectedDetentIdentifier = .large
             presentation.prefersGrabberVisible = true
+            presentation.applySolidNonLargeBackground(ExperimentPalette.pageBackground)
         }
         sheet.presentationController?.delegate = report
         presenter.present(sheet, animated: true)

@@ -156,9 +156,12 @@ final class CMSLessonsViewController: UIViewController {
         trackFilterView.onSelectionChange = { [weak self] _ in
             self?.renderVisibleSections()
         }
-        trackFilterView.translatesAutoresizingMaskIntoConstraints = false
-        trackFilterView.heightAnchor.constraint(equalToConstant: 55).isActive = true
-        contentStack.insertArrangedSubview(trackFilterView, at: 0)
+        guard addNavigationBarPalette(trackFilterView) else {
+            trackFilterView.translatesAutoresizingMaskIntoConstraints = false
+            trackFilterView.heightAnchor.constraint(equalToConstant: 55).isActive = true
+            contentStack.insertArrangedSubview(trackFilterView, at: 0)
+            return
+        }
     }
 
     // MARK: - Sections

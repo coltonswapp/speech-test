@@ -346,6 +346,7 @@ enum WordDictionaryDetailSheetPresenter {
             }
             presentation.prefersGrabberVisible = true
             presentation.prefersScrollingExpandsWhenScrolledToEdge = true
+            presentation.applySolidNonLargeBackground()
         }
     }
 

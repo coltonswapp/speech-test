@@ -7,6 +7,7 @@ import { ClipPipelineError } from "@/lib/experiments/clips/asr";
 import type { GeminiTokenCounts } from "@/lib/experiments/clips/types";
 import { geminiTokenCounts } from "@/lib/experiments/clips/usage";
 import { CLIP_PACE_FAST_FROM, clipSpeechPace } from "@/lib/experiments/clips/tags";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 const responseSchema = z.object({
   jlptLevel: z.number().int().min(1).max(5),
@@ -61,7 +62,7 @@ export async function estimateClipLevel(
   const model = modelOverride ?? (process.env.GEMINI_LEVEL_MODEL?.trim() || GEMINI_LEVEL_MODEL_DEFAULT);
   const thinkingConfig = geminiThinkingConfig(model, "low");
 
-  const response = await fetch(geminiGenerateContentUrl(model), {
+  const response = await fetchGemini(geminiGenerateContentUrl(model), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -77,7 +78,9 @@ export async function estimateClipLevel(
       },
     }),
     signal: AbortSignal.timeout(120_000),
-  });
+  },
+  { feature: "clip_level", model }
+);
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new ClipPipelineError(

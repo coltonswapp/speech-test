@@ -126,6 +126,8 @@ All config is env-only; see [`.env.example`](.env.example). Never commit `.env`.
 | `LLM_FEEDBACK_RETENTION_DAYS` | no | TTL age for `llmFeedback` docs. Default 90 |
 | `GEMINI_MODEL_<FEATURE>` | no | Per-feature model override, e.g. `GEMINI_MODEL_COMMON_USES=gemini-3.5-flash-lite`. `contextual_gloss` and `sense_fit` default to `gemini-2.5-flash-lite`; the other five default to `gemini-3.5-flash-lite`. Change it with `gcloud run services update shizen-llm --region us-central1 --update-env-vars=...`, no rebuild needed |
 | `PORT` | no | Cloud Run sets this; defaults to 8080 |
+| `POSTHOG_API_KEY` | no | PostHog project key (`phc_...`, same project as the app). Gemini failures behind a 502 go to PostHog Error Tracking, one issue per reason (`gemini:gateway:quota`, `gemini:gateway:billing`, ...). Unset = off |
+| `POSTHOG_HOST` | no | Defaults to `https://us.i.posthog.com` |
 
 The service exits on startup if a required var is missing.
 

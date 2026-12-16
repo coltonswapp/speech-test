@@ -22,6 +22,7 @@ import {
   type GeneratedLines,
   type GeneratedScenario,
 } from "@/lib/dialogue/types";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 // Gemini text generation for dialogue lines. Prompt structure and retry loop
 // ported from GrammarContentKit/GrammarSectionGenerator.swift +
@@ -146,7 +147,7 @@ export async function requestGemini(
 ): Promise<string> {
   const model = geminiTextModel();
   const thinkingConfig = geminiThinkingConfig(model, "low");
-  const response = await fetch(
+  const response = await fetchGemini(
     geminiGenerateContentUrl(model),
     {
       method: "POST",
@@ -163,7 +164,8 @@ export async function requestGemini(
           ...(thinkingConfig ? { thinkingConfig } : {}),
         },
       }),
-    }
+    },
+    { feature: "dialogue_generate", model }
   );
 
   if (!response.ok) {

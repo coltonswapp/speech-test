@@ -9,6 +9,7 @@ import {
 import { ClipPipelineError } from "@/lib/experiments/clips/asr";
 import type { GeminiTokenCounts } from "@/lib/experiments/clips/types";
 import { addTokenCounts, geminiTokenCounts, ZERO_TOKENS } from "@/lib/experiments/clips/usage";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 const responseSchema = z.object({
   translations: z.array(z.object({ line: z.number().int(), en: z.string() })),
@@ -42,7 +43,7 @@ async function requestTranslations(
   prompt: string
 ): Promise<{ byLine: Map<number, string>; tokens: GeminiTokenCounts }> {
   const thinkingConfig = geminiThinkingConfig(model, "low");
-  const response = await fetch(geminiGenerateContentUrl(model), {
+  const response = await fetchGemini(geminiGenerateContentUrl(model), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -67,7 +68,9 @@ async function requestTranslations(
       },
     }),
     signal: AbortSignal.timeout(120_000),
-  });
+  },
+  { feature: "clip_translate", model }
+);
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");

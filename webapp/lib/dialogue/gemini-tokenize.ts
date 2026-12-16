@@ -21,6 +21,7 @@ import {
   type RawToken,
 } from "@/lib/dialogue/token-readings";
 import type { TokenizedToken } from "@/lib/dialogue/types";
+import { fetchGemini } from "@/lib/gemini/error-tracking";
 
 const DETERMINISTIC_SEED = 42;
 
@@ -63,7 +64,7 @@ export async function requestTokenSurfaces(
   );
   const prompt = buildTokenizePrompt(text, isRetry);
 
-  const response = await fetch(
+  const response = await fetchGemini(
     geminiGenerateContentUrl(model),
     {
       method: "POST",
@@ -98,7 +99,8 @@ export async function requestTokenSurfaces(
           },
         },
       }),
-    }
+    },
+    { feature: "dialogue_tokenize", model }
   );
 
   if (!response.ok) {

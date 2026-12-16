@@ -41,6 +41,7 @@
 		F6DE0FA12F957A8600FFF406 /* Exceptions for "shizen" folder in "shizen" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				FuriganaTests,
 				Info.plist,
 				Secrets.plist,
 				Secrets.plist.example,

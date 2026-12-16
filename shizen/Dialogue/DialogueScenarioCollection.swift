@@ -816,7 +816,7 @@ enum DialogueScenarioCollectionCatalog {
     }()
 
     /// Collection JSON files bundled with the app. Add new collection ids here.
-    private static let bundledResourceNames = ["train-station"]
+    private static let bundledResourceNames = ["train-station", "onboarding-sample"]
 
     private static func decodeCollection(resourceName: String) -> DialogueScenarioCollection? {
         guard let url = bundleJSONURL(resourceName: resourceName),

@@ -1437,7 +1437,9 @@ final class ImmersionSwipeUpLessonStepViewController: ImmersionSwipeUpStepViewCo
             self.immersion.heardScene = scene
             let firstLine = scene.scenario.example.scenario?.lines.first(where: \.isSpokenLine)
             self.setPreviewCaption(firstLine?.japanese, english: firstLine?.english)
-            if let url = scene.thumbnailURL {
+            if let image = scene.thumbnailAssetName.flatMap({ UIImage(named: $0) }) {
+                self.setPreviewImage(image)
+            } else if let url = scene.thumbnailURL {
                 if let cached = LessonThumbnailLoader.cachedImage(for: url) {
                     self.setPreviewImage(cached)
                 } else {

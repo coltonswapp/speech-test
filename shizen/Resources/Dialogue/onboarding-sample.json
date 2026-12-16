@@ -1,0 +1,263 @@
+{
+  "id": "onboarding-sample",
+  "title": "Onboarding Sample",
+  "subtitle": "Short N4 sample scenes with Kaito and Mika for app onboarding.",
+  "thumbnailUrl": "https://cdn.shizenapp.com/dialogue/onboarding-sample/thumbnail-deaa877c76ce.webp",
+  "thumbnailSmallUrl": "https://cdn.shizenapp.com/dialogue/onboarding-sample/thumbnail-deaa877c76ce-512.webp",
+  "scenarios": [
+    {
+      "id": "onboarding-sample/caught-in-the-rain",
+      "menuTitle": "Caught in the Rain",
+      "menuSubtitle": "Forgot my umbrella",
+      "japanese": "私、二本あるから一本貸すよ。",
+      "romaji": "",
+      "english": "I have two, so I'll lend you one.",
+      "audioKey": "onboarding-sample/caught-in-the-rain",
+      "publishedAudioUrl": "https://cdn.shizenapp.com/dialogue/onboarding-sample/caught-in-the-rain/d5e49080e97c776639c3942d2487f369da6002babb806c2c5a2e5bd0b14bcce2-4267ad86-7c6f-468c-b591-d1469d2fe0ad.m4a",
+      "publishedVariantId": "4267ad86-7c6f-468c-b591-d1469d2fe0ad",
+      "publishedContentHash": "d5e49080e97c776639c3942d2487f369da6002babb806c2c5a2e5bd0b14bcce2",
+      "publishedAt": "2026-12-15T05:12:37.405Z",
+      "durationSeconds": 10.68,
+      "scenario": {
+        "setting": "Kaito left his umbrella at home, and Mika lends him her spare one.",
+        "lines": [
+          {
+            "speaker": "Kaito",
+            "japanese": "うわ、雨降ってる。",
+            "english": "Ugh, it's raining.",
+            "id": "onboarding-sample/caught-in-the-rain/line-0"
+          },
+          {
+            "speaker": "Mika",
+            "japanese": "傘ないの？",
+            "english": "You don't have an umbrella?",
+            "id": "onboarding-sample/caught-in-the-rain/line-1"
+          },
+          {
+            "speaker": "Kaito",
+            "japanese": "うん、家に忘れた。",
+            "english": "Yeah, I left it at home.",
+            "id": "onboarding-sample/caught-in-the-rain/line-2"
+          },
+          {
+            "speaker": "Mika",
+            "japanese": "私、二本あるから一本貸すよ。",
+            "english": "I have two, so I'll lend you one.",
+            "id": "onboarding-sample/caught-in-the-rain/line-3"
+          },
+          {
+            "speaker": "Kaito",
+            "japanese": "本当？助かる！明日返すね。",
+            "english": "Really? You're a lifesaver! I'll give it back tomorrow.",
+            "id": "onboarding-sample/caught-in-the-rain/line-4"
+          }
+        ]
+      },
+      "highlights": {
+        "vocabulary": [
+          "雨",
+          "傘",
+          "貸す"
+        ],
+        "grammarPatterns": [
+          {
+            "label": "〜てる",
+            "patternId": "te-iru",
+            "sourceSpokenStart": 0,
+            "sourceSpokenEnd": 0
+          },
+          {
+            "label": "〜から",
+            "patternId": "kara",
+            "sourceSpokenStart": 3,
+            "sourceSpokenEnd": 3
+          }
+        ],
+        "contextNotes": []
+      },
+      "thumbnailUrl": "https://cdn.shizenapp.com/dialogue/onboarding-sample/caught-in-the-rain/thumbnail-3dbb020bcb47.webp",
+      "thumbnailSmallUrl": "https://cdn.shizenapp.com/dialogue/onboarding-sample/caught-in-the-rain/thumbnail-3dbb020bcb47-512.webp",
+      "quiz": [
+        {
+          "prompt": "Why doesn't Kaito have an umbrella?",
+          "layout": "list",
+          "choices": [
+            "He left it at home",
+            "He lent it to a friend",
+            "He lost it on the train"
+          ],
+          "correctChoice": "He left it at home",
+          "wrongAnswerExplanation": "傘ないの？ うん、家に忘れた。",
+          "sourceSpokenStart": 1,
+          "sourceSpokenEnd": 2
+        },
+        {
+          "prompt": "When will Kaito give the umbrella back?",
+          "layout": "list",
+          "choices": [
+            "Tomorrow",
+            "Next week",
+            "Tonight"
+          ],
+          "correctChoice": "Tomorrow",
+          "wrongAnswerExplanation": "本当？助かる！明日返すね。",
+          "sourceSpokenStart": 4,
+          "sourceSpokenEnd": 4
+        }
+      ],
+      "tokenSync": {
+        "version": 1,
+        "variantId": "4267ad86-7c6f-468c-b591-d1469d2fe0ad",
+        "contentHash": "d5e49080e97c776639c3942d2487f369da6002babb806c2c5a2e5bd0b14bcce2",
+        "lines": [
+          {
+            "text": "うわ、雨降ってる。",
+            "tokens": [
+              {
+                "text": "うわ",
+                "startSeconds": 0
+              },
+              {
+                "text": "雨",
+                "startSeconds": 1.017
+              },
+              {
+                "text": "降ってる",
+                "startSeconds": 1.257
+              }
+            ]
+          },
+          {
+            "text": "傘ないの？",
+            "tokens": [
+              {
+                "text": "傘",
+                "startSeconds": 2.28
+              },
+              {
+                "text": "ない",
+                "startSeconds": 2.74
+              },
+              {
+                "text": "の",
+                "startSeconds": 2.981
+              }
+            ]
+          },
+          {
+            "text": "うん、家に忘れた。",
+            "tokens": [
+              {
+                "text": "うん",
+                "startSeconds": 3.575
+              },
+              {
+                "text": "家",
+                "startSeconds": 4.383
+              },
+              {
+                "text": "に",
+                "startSeconds": 4.544
+              },
+              {
+                "text": "忘れた",
+                "startSeconds": 4.684
+              }
+            ]
+          },
+          {
+            "text": "私、二本あるから一本貸すよ。",
+            "tokens": [
+              {
+                "text": "私",
+                "startSeconds": 5.67
+              },
+              {
+                "text": "二本",
+                "startSeconds": 6.227
+              },
+              {
+                "text": "ある",
+                "startSeconds": 6.628
+              },
+              {
+                "text": "から",
+                "startSeconds": 6.788
+              },
+              {
+                "text": "一本",
+                "startSeconds": 7.048
+              },
+              {
+                "text": "貸す",
+                "startSeconds": 7.369
+              },
+              {
+                "text": "よ",
+                "startSeconds": 7.629
+              }
+            ]
+          },
+          {
+            "text": "本当？助かる！明日返すね。",
+            "tokens": [
+              {
+                "text": "本当",
+                "startSeconds": 8.015
+              },
+              {
+                "text": "助かる",
+                "startSeconds": 8.972
+              },
+              {
+                "text": "明日",
+                "startSeconds": 9.813
+              },
+              {
+                "text": "返す",
+                "startSeconds": 10.054
+              },
+              {
+                "text": "ね",
+                "startSeconds": 10.314
+              }
+            ]
+          }
+        ],
+        "source": "auto"
+      }
+    }
+  ],
+  "patterns": [
+    {
+      "id": "kedo",
+      "label": "けど",
+      "shortMeaning": "but; although",
+      "description": "Placed at the end of a clause to contrast it with what follows, meaning but or although. It is casual and common in speech, and can also soften a statement or trail off."
+    },
+    {
+      "id": "n5-no-nominalizer",
+      "label": "の",
+      "shortMeaning": "nominalizer (turns clause/verb into noun)",
+      "description": "Turns a verb, adjective or whole clause into a noun phrase so that it can be the subject or object of a sentence. It is common in spoken Japanese for talking about actions, such as liking or being good at doing something."
+    },
+    {
+      "id": "te-iru",
+      "label": "ている",
+      "shortMeaning": "ongoing / current state",
+      "description": "Attached to the te-form of a verb to show an action in progress or a state that results from an action. Which meaning applies depends on the verb, so context matters."
+    },
+    {
+      "id": "kara",
+      "label": "から",
+      "shortMeaning": "because; since; from",
+      "description": "Placed after a clause to give a reason, meaning because or since, or after a noun to mark a starting point. When it gives a reason, the result comes after it and the tone is fairly direct."
+    },
+    {
+      "id": "n5-kurai-gurai",
+      "label": "くらい／ぐらい",
+      "shortMeaning": "about; approximately; to the extent that ~",
+      "description": "Placed after a number or an amount to show that it is approximate, or after a word to show the degree of something. The two forms are interchangeable in meaning."
+    }
+  ]
+}

@@ -23,7 +23,12 @@ final class ImmersionLessonPreviewViewController: DialogueExperimentViewControll
             scenarioID: scenario.id
         )
         recordsCompletionOnPlaybackFinish = false
-        sceneImageURL = scene.thumbnailURL
+        // A bundled thumbnail shows at once; otherwise it downloads.
+        if let assetName = scene.thumbnailAssetName {
+            sceneImageName = assetName
+        } else {
+            sceneImageURL = scene.thumbnailURL
+        }
     }
 
     required init?(coder: NSCoder) {

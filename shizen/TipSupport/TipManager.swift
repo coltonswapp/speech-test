@@ -145,6 +145,18 @@ class TipManager {
 
     // MARK: - Dismiss
 
+    /// Whether a one-time moment keyed by `id` (a tip, or something like the gesture coach) has happened.
+    func hasSeen(id: String) -> Bool {
+        dismissedTips.contains(id)
+    }
+
+    /// Records a one-time moment as done, so it never shows again until tips are reset.
+    func markSeen(id: String) {
+        var set = dismissedTips
+        set.insert(id)
+        dismissedTips = set
+    }
+
     func dismissTip(_ tip: TipModel) {
         var set = dismissedTips
         set.insert(tip.id)

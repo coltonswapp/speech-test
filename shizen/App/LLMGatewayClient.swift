@@ -111,7 +111,7 @@ enum LLMGatewayClient {
         } catch let error as LLMGatewayError {
             throw error
         } catch {
-            print("[LLMGateway] decode failed for \(path): \(error)")
+            shizenLog("[LLMGateway] decode failed for \(path): \(error)")
             throw LLMGatewayError.invalidResponse
         }
     }
@@ -231,7 +231,7 @@ enum LLMGatewayClient {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            print("[LLMGateway] decode failed for \(path): \(error)")
+            shizenLog("[LLMGateway] decode failed for \(path): \(error)")
             throw LLMGatewayError.invalidResponse
         }
     }
@@ -294,7 +294,7 @@ enum LLMGatewayClient {
 
     private static func gatewayError(status: Int, data: Data) -> LLMGatewayError {
         let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
-        print("[LLMGateway] HTTP \(status): \(body?.error ?? String(data: data, encoding: .utf8) ?? "")")
+        shizenLog("[LLMGateway] HTTP \(status): \(body?.error ?? String(data: data, encoding: .utf8) ?? "")")
         switch status {
         case 401:
             return .unauthorized

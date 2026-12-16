@@ -106,7 +106,7 @@ private final class ClipFeedSource {
                     watchedBacklog = []
                 }
                 #if DEBUG
-                print("[ClipFeed] stage jlpt=\(stage.jlpt.map(String.init) ?? "all") done, \(buffer.count) queued")
+                shizenLog("[ClipFeed] stage jlpt=\(stage.jlpt.map(String.init) ?? "all") done, \(buffer.count) queued")
                 #endif
             }
         }

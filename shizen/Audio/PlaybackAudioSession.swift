@@ -108,7 +108,7 @@ enum PlaybackAudioSession {
                 success = false
             }
             #if DEBUG
-            print(String(format: "[playback-start] session activate %.1fms", (CACurrentMediaTime() - start) * 1000))
+            shizenLog(String(format: "[playback-start] session activate %.1fms", (CACurrentMediaTime() - start) * 1000))
             #endif
             completion(success)
         }

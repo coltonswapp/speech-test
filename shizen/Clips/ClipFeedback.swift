@@ -141,7 +141,7 @@ enum ClipFeedbackClient {
                     if let reason { properties["reason"] = reason.rawValue }
                     Analytics.track(.clipRated, properties)
                 } catch {
-                    print("[ClipFeedback] rating for \(clipID) failed: \(error)")
+                    shizenLog("[ClipFeedback] rating for \(clipID) failed: \(error)")
                 }
             }
         }

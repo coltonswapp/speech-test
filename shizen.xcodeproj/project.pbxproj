@@ -296,9 +296,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = shizen/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Shizen;
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app records microphone audio to demonstrate English and Japanese speech-to-text.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Shizen uses the microphone so you can speak Japanese and English aloud and get instant speech-to-text feedback on your pronunciation.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save exported kanji decomposition cards to your photo library.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "This app uses Apple’s on-device speech recognition to transcribe what you say.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Shizen uses speech recognition to turn what you say into text so it can check your pronunciation.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
@@ -333,9 +333,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = shizen/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Shizen;
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app records microphone audio to demonstrate English and Japanese speech-to-text.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Shizen uses the microphone so you can speak Japanese and English aloud and get instant speech-to-text feedback on your pronunciation.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save exported kanji decomposition cards to your photo library.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "This app uses Apple’s on-device speech recognition to transcribe what you say.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Shizen uses speech recognition to turn what you say into text so it can check your pronunciation.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";

@@ -60,7 +60,7 @@ final class KanjidicStore {
     private func openDatabaseIfNeeded() {
         guard dbQueue == nil else { return }
         guard let url = Bundle.main.url(forResource: "kanjidic", withExtension: "sqlite") else {
-            print("KanjidicStore: kanjidic.sqlite not found in bundle")
+            shizenLog("KanjidicStore: kanjidic.sqlite not found in bundle")
             return
         }
         var config = Configuration()
@@ -68,7 +68,7 @@ final class KanjidicStore {
         do {
             dbQueue = try DatabaseQueue(path: url.path, configuration: config)
         } catch {
-            print("KanjidicStore: failed to open DB: \(error)")
+            shizenLog("KanjidicStore: failed to open DB: \(error)")
         }
     }
 
@@ -90,7 +90,7 @@ final class KanjidicStore {
                 }
             }
         } catch {
-            print("KanjidicStore: query error: \(error)")
+            shizenLog("KanjidicStore: query error: \(error)")
             return []
         }
 
@@ -123,7 +123,7 @@ final class KanjidicStore {
                 )
             }
         } catch {
-            print("KanjidicStore: detail query error: \(error)")
+            shizenLog("KanjidicStore: detail query error: \(error)")
             return nil
         }
     }
@@ -147,7 +147,7 @@ final class KanjidicStore {
                 )
             }
         } catch {
-            print("KanjidicStore: popularKanji query error: \(error)")
+            shizenLog("KanjidicStore: popularKanji query error: \(error)")
             return []
         }
     }
@@ -186,7 +186,7 @@ final class KanjidicStore {
                 )
             }
         } catch {
-            print("KanjidicStore: searchKanji query error: \(error)")
+            shizenLog("KanjidicStore: searchKanji query error: \(error)")
             return []
         }
     }

@@ -114,7 +114,7 @@ enum GeminiDialogueNuance {
             throw NuanceError.unavailable(unavailabilityMessage)
         }
 
-        print("[GeminiDialogueNuance] explaining focused line: \"\(focused)\" via gateway")
+        shizenLog("[GeminiDialogueNuance] explaining focused line: \"\(focused)\" via gateway")
 
         let context = request.context
         let response = try await LLMGatewayClient.postGenerate(

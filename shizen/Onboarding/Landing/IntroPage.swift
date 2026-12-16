@@ -290,16 +290,16 @@ struct IntroPage: View {
 #Preview {
     IntroPage(
         onGetStarted: {
-            print("Get Started tapped")
+            shizenLog("Get Started tapped")
         },
         onAppleSignIn: {
-            print("Apple Sign In tapped")
+            shizenLog("Apple Sign In tapped")
         },
         onLogin: {
-            print("Login tapped")
+            shizenLog("Login tapped")
         },
         onSignUp: {
-            print("Sign Up tapped")
+            shizenLog("Sign Up tapped")
         }
     )
 }

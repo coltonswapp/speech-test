@@ -124,7 +124,7 @@ final class JMDictStore {
     private func openDatabaseIfNeeded() {
         guard dbQueue == nil else { return }
         guard let url = Self.jmdictSQLiteURL() else {
-            print("JMDictStore: jmdict.sqlite not found in bundle")
+            shizenLog("JMDictStore: jmdict.sqlite not found in bundle")
             return
         }
         var config = Configuration()
@@ -132,7 +132,7 @@ final class JMDictStore {
         do {
             dbQueue = try DatabaseQueue(path: url.path, configuration: config)
         } catch {
-            print("JMDictStore: failed to open DB: \(error)")
+            shizenLog("JMDictStore: failed to open DB: \(error)")
         }
     }
 
@@ -248,7 +248,7 @@ final class JMDictStore {
                 }
             }
         } catch {
-            print("JMDictStore: query error: \(error)")
+            shizenLog("JMDictStore: query error: \(error)")
         }
         var lookup = JMDictLookupResult(surface: trimmed, entries: result, matchKind: matchKind)
         if matchKind == .exact || matchKind == .lemmaGuess {
@@ -360,7 +360,7 @@ final class JMDictStore {
                 try Self.expressionMatch(in: db, expression: trimmed)
             }
         } catch {
-            print("JMDictStore: query error: \(error)")
+            shizenLog("JMDictStore: query error: \(error)")
             return []
         }
     }
@@ -376,7 +376,7 @@ final class JMDictStore {
                 try Self.hasExactExpressionMatch(in: db, expression: trimmed)
             }
         } catch {
-            print("JMDictStore: query error: \(error)")
+            shizenLog("JMDictStore: query error: \(error)")
             return false
         }
     }
@@ -417,7 +417,7 @@ final class JMDictStore {
                 try Self.hasExactLexicalMatch(in: db, surface: surface)
             }
         } catch {
-            print("JMDictStore: query error: \(error)")
+            shizenLog("JMDictStore: query error: \(error)")
             return false
         }
     }
@@ -624,7 +624,7 @@ final class JMDictStore {
                 entry: topRow
             )
         } catch {
-            print("JMDictStore: preferredKanjiRubyReading error: \(error)")
+            shizenLog("JMDictStore: preferredKanjiRubyReading error: \(error)")
             return rubyReading
         }
     }
@@ -695,7 +695,7 @@ final class JMDictStore {
                 try bestLemmaGuessExactMatch(in: db, surface: surface, surfaceKana: surface)?.first?.expression
             }
         } catch {
-            print("JMDictStore: bestLemmaGuessExpression error: \(error)")
+            shizenLog("JMDictStore: bestLemmaGuessExpression error: \(error)")
             return nil
         }
     }
@@ -740,7 +740,7 @@ final class JMDictStore {
                 at: range
             )
         } catch {
-            print("JMDictStore: compoundMergedReading error: \(error)")
+            shizenLog("JMDictStore: compoundMergedReading error: \(error)")
             return nil
         }
     }
@@ -2085,7 +2085,7 @@ final class JMDictStore {
             }
             return out
         } catch {
-            print("JMDictStore: compounds query error: \(error)")
+            shizenLog("JMDictStore: compounds query error: \(error)")
             return []
         }
     }
@@ -2115,7 +2115,7 @@ final class JMDictStore {
                 return try JMDictEntry.fetchAll(db, sql: sql, arguments: StatementArguments(arguments))
             }
         } catch {
-            print("JMDictStore: kanjiCompounds query error: \(error)")
+            shizenLog("JMDictStore: kanjiCompounds query error: \(error)")
             return []
         }
     }
@@ -2363,7 +2363,7 @@ final class JMDictStore {
                 return surfaces
             }
         } catch {
-            print("JMDictStore: query error: \(error)")
+            shizenLog("JMDictStore: query error: \(error)")
             return tokens.map(\.text)
         }
     }
@@ -2604,7 +2604,7 @@ final class JMDictStore {
                 continue
             }
             guard var rows = try exactMatch(in: db, surface: g), !rows.isEmpty else {
-                print("JMDict bestLemma: candidate '\(g)' — no match")
+                shizenLog("JMDict bestLemma: candidate '\(g)' — no match")
                 continue
             }
             let expressionRows = rows.filter { $0.expression == g }

@@ -176,7 +176,7 @@ private extension NSObject {
                 return false
             }
         guard hasSetter || (hasIvar && type(of: self).accessInstanceVariablesDirectly) else {
-            print("[FloatingSheet] \(type(of: self)) has no \(key); skipping it")
+            shizenLog("[FloatingSheet] \(type(of: self)) has no \(key); skipping it")
             return
         }
         setValue(value, forKey: key)

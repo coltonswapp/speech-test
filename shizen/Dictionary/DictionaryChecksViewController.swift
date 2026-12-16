@@ -202,7 +202,7 @@ final class DictionaryChecksViewController: UIViewController {
 
     @objc private func copyReportTapped() {
         let report = makeReport()
-        print(report)
+        shizenLog(report)
         UIPasteboard.general.string = report
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }

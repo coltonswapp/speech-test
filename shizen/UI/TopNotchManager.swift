@@ -16,23 +16,23 @@ final class TopNotchManager {
     /// The exclusion area (“notch” / Dynamic Island cutout) in screen coordinates.
     static var exclusionRect: CGRect = {
         let screen = UIScreen.main
-        print("[TopNotchManager] UIScreen.main.bounds: \(screen.bounds) scale: \(screen.scale)")
+        shizenLog("[TopNotchManager] UIScreen.main.bounds: \(screen.bounds) scale: \(screen.scale)")
         guard let exclusionArea = screen.value(forKey: "_" + "exclusion" + "Area") as? NSObject else {
-            print("[TopNotchManager] KVC _exclusionArea unavailable — returning .zero")
+            shizenLog("[TopNotchManager] KVC _exclusionArea unavailable — returning .zero")
             return .zero
         }
-        print("[TopNotchManager] exclusionArea type: \(type(of: exclusionArea))")
+        shizenLog("[TopNotchManager] exclusionArea type: \(type(of: exclusionArea))")
         for key in ["rect", "frame", "bounds"] {
             if exclusionArea.responds(to: NSSelectorFromString(key)),
                let value = exclusionArea.value(forKey: key) {
-                print("[TopNotchManager] exclusionArea.\(key): \(value)")
+                shizenLog("[TopNotchManager] exclusionArea.\(key): \(value)")
             }
         }
         guard let rect = exclusionArea.value(forKey: "rect") as? CGRect else {
-            print("[TopNotchManager] exclusionArea.rect missing or wrong type — returning .zero")
+            shizenLog("[TopNotchManager] exclusionArea.rect missing or wrong type — returning .zero")
             return .zero
         }
-        print("[TopNotchManager] raw exclusionRect: \(rect)")
+        shizenLog("[TopNotchManager] raw exclusionRect: \(rect)")
         return rect
     }()
 
@@ -116,7 +116,7 @@ final class TopNotchManager {
 
     func updateExtensionHeight(_ height: CGFloat) {
         let clamped = max(0, height)
-        print("[TopNotchManager] updateExtensionHeight \(extensionHeight) → \(clamped)")
+        shizenLog("[TopNotchManager] updateExtensionHeight \(extensionHeight) → \(clamped)")
         extensionHeight = clamped
         updateHostedFrame()
     }
@@ -150,14 +150,14 @@ final class TopNotchManager {
 
     private func installHostedViewInOverlayWindow() {
         guard attachHostedViewToWindow() else {
-            print("[TopNotchManager] installHostedViewInOverlayWindow: attach failed, retrying next run loop")
+            shizenLog("[TopNotchManager] installHostedViewInOverlayWindow: attach failed, retrying next run loop")
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isVisible || self.hostedView != nil else { return }
                 if self.attachHostedViewToWindow() {
                     self.updateHostedFrame()
                     self.printExclusionDiagnostics(context: "show(retry after attach)")
                 } else {
-                    print("[TopNotchManager] installHostedViewInOverlayWindow: attach failed on retry")
+                    shizenLog("[TopNotchManager] installHostedViewInOverlayWindow: attach failed on retry")
                 }
             }
             return
@@ -171,7 +171,7 @@ final class TopNotchManager {
     private func attachHostedViewToWindow() -> Bool {
         if overlayWindow == nil {
             guard let windowScene = resolveWindowScene() else {
-                print("[TopNotchManager] attachHostedViewToWindow failed: no UIWindowScene")
+                shizenLog("[TopNotchManager] attachHostedViewToWindow failed: no UIWindowScene")
                 cannotShowReason = "No UIWindowScene available."
                 return false
             }
@@ -184,13 +184,13 @@ final class TopNotchManager {
             window.isHidden = false
             overlayWindow = window
             window.frame = windowScene.coordinateSpace.bounds
-            print("[TopNotchManager] created overlayWindow on scene activationState=\(windowScene.activationState.rawValue)")
+            shizenLog("[TopNotchManager] created overlayWindow on scene activationState=\(windowScene.activationState.rawValue)")
         }
 
         guard let window = overlayWindow,
               let container = window.rootViewController?.view,
               let view = hostedView else {
-            print("[TopNotchManager] attachHostedViewToWindow failed: missing window, container, or hostedView")
+            shizenLog("[TopNotchManager] attachHostedViewToWindow failed: missing window, container, or hostedView")
             return false
         }
 
@@ -203,40 +203,40 @@ final class TopNotchManager {
 
     private func resolveWindowScene() -> UIWindowScene? {
         if let preferredWindowScene {
-            print("[TopNotchManager] resolveWindowScene: using caller-provided scene")
+            shizenLog("[TopNotchManager] resolveWindowScene: using caller-provided scene")
             return preferredWindowScene
         }
 
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
 
         if let scene = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.windowScene {
-            print("[TopNotchManager] resolveWindowScene: keyWindow scene")
+            shizenLog("[TopNotchManager] resolveWindowScene: keyWindow scene")
             return scene
         }
 
         for state: UIScene.ActivationState in [.foregroundActive, .foregroundInactive] {
             if let scene = scenes.first(where: { $0.activationState == state }) {
-                print("[TopNotchManager] resolveWindowScene: activationState=\(state.rawValue)")
+                shizenLog("[TopNotchManager] resolveWindowScene: activationState=\(state.rawValue)")
                 return scene
             }
         }
 
         if let scene = scenes.first {
-            print("[TopNotchManager] resolveWindowScene: first connected scene")
+            shizenLog("[TopNotchManager] resolveWindowScene: first connected scene")
             return scene
         }
 
-        print("[TopNotchManager] resolveWindowScene: no scene found")
+        shizenLog("[TopNotchManager] resolveWindowScene: no scene found")
         return nil
     }
 
     @objc private func updateHostedFrame() {
         guard let view = hostedView else {
-            print("[TopNotchManager] updateHostedFrame skipped: no hostedView")
+            shizenLog("[TopNotchManager] updateHostedFrame skipped: no hostedView")
             return
         }
         guard let window = overlayWindow else {
-            print("[TopNotchManager] updateHostedFrame skipped: no overlayWindow")
+            shizenLog("[TopNotchManager] updateHostedFrame skipped: no overlayWindow")
             return
         }
 
@@ -257,7 +257,7 @@ final class TopNotchManager {
         if extensionHeight <= 0 {
             view.frame = exclusion
             applyCornerStyling(to: view, radius: cornerRadius, roundBottomOnly: exclusion.origin.y == 0)
-            print(
+            shizenLog(
                 "[TopNotchManager] updateHostedFrame collapsed"
                 + " hostedView.frame=\(view.frame)"
                 + " hostedView.screenFrame=\(view.convert(view.bounds, to: nil))"
@@ -271,7 +271,7 @@ final class TopNotchManager {
                 height: exclusion.height + extensionHeight
             )
             view.layer.mask = nil
-            print(
+            shizenLog(
                 "[TopNotchManager] updateHostedFrame expanded"
                 + " hostedView.frame=\(view.frame)"
                 + " exclusion=\(exclusion)"
@@ -290,18 +290,18 @@ final class TopNotchManager {
             .first { $0.isKeyWindow }
         let safeArea = keyWindow?.safeAreaInsets ?? .zero
 
-        print("[TopNotchManager] — \(context) —")
-        print("[TopNotchManager]   modelIdentifier: \(modelId)")
-        print("[TopNotchManager]   raw exclusionRect: \(raw)")
-        print("[TopNotchManager]   adjusted exclusionFrame: \(adjusted)")
+        shizenLog("[TopNotchManager] — \(context) —")
+        shizenLog("[TopNotchManager]   modelIdentifier: \(modelId)")
+        shizenLog("[TopNotchManager]   raw exclusionRect: \(raw)")
+        shizenLog("[TopNotchManager]   adjusted exclusionFrame: \(adjusted)")
         if raw != adjusted {
-            print("[TopNotchManager]   (adjusted via model series override)")
+            shizenLog("[TopNotchManager]   (adjusted via model series override)")
         }
-        print("[TopNotchManager]   keyWindow.safeAreaInsets: \(safeArea)")
-        print("[TopNotchManager]   overlayWindow.frame: \(overlayWindow?.frame.debugDescription ?? "nil")")
-        print("[TopNotchManager]   hostedView.frame: \(hostedView?.frame.debugDescription ?? "nil")")
+        shizenLog("[TopNotchManager]   keyWindow.safeAreaInsets: \(safeArea)")
+        shizenLog("[TopNotchManager]   overlayWindow.frame: \(overlayWindow?.frame.debugDescription ?? "nil")")
+        shizenLog("[TopNotchManager]   hostedView.frame: \(hostedView?.frame.debugDescription ?? "nil")")
         if let hostedView {
-            print("[TopNotchManager]   hostedView.screenFrame: \(hostedView.convert(hostedView.bounds, to: nil))")
+            shizenLog("[TopNotchManager]   hostedView.screenFrame: \(hostedView.convert(hostedView.bounds, to: nil))")
         }
     }
 
@@ -338,7 +338,7 @@ final class TopNotchManager {
         let newX = rawRect.origin.x + (rawRect.width - newWidth) / 2
         let newHeight = rawRect.height * override.heightFactor
         let result = CGRect(x: newX, y: rawRect.origin.y, width: newWidth, height: newHeight)
-        print(
+        shizenLog(
             "[TopNotchManager] scaledFrame \(label)"
             + " scale=\(override.scale) heightFactor=\(override.heightFactor)"
             + " \(rawRect) → \(result)"

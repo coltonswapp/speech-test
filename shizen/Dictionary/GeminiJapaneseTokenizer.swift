@@ -106,31 +106,31 @@ enum GeminiJapaneseTokenizer {
             throw TokenizeError.missingAPIKey
         }
 
-        print("[GeminiTokenizer] tokenizing sentence (\(model.rawValue)): \"\(trimmed)\"")
+        shizenLog("[GeminiTokenizer] tokenizing sentence (\(model.rawValue)): \"\(trimmed)\"")
 
         let surfaces = try await fetchTokenSurfaces(for: trimmed, model: model, isRetry: false)
-        print("[GeminiTokenizer] surfaces: \(surfaces)")
+        shizenLog("[GeminiTokenizer] surfaces: \(surfaces)")
         if let tokens = JapaneseSegmentationMapping.validatedTokens(from: surfaces, in: trimmed) {
-            print("[GeminiTokenizer] validated tokens: \(tokens.map(\.text))")
+            shizenLog("[GeminiTokenizer] validated tokens: \(tokens.map(\.text))")
             let merged = JapaneseSegmentationMapping.mergeColloquialExplanatorySuffixes(tokens, in: trimmed)
-            print("[GeminiTokenizer] merged tokens: \(merged.map(\.text))")
+            shizenLog("[GeminiTokenizer] merged tokens: \(merged.map(\.text))")
             await GeminiJapaneseTokenCache.shared.store(merged, for: trimmed, model: model)
             return Result(tokens: merged)
         }
 
-        print("[GeminiTokenizer] validation failed for surfaces \(surfaces) against \"\(trimmed)\" — retrying")
+        shizenLog("[GeminiTokenizer] validation failed for surfaces \(surfaces) against \"\(trimmed)\" — retrying")
 
         let retrySurfaces = try await fetchTokenSurfaces(for: trimmed, model: model, isRetry: true)
-        print("[GeminiTokenizer] retry surfaces: \(retrySurfaces)")
+        shizenLog("[GeminiTokenizer] retry surfaces: \(retrySurfaces)")
         if let tokens = JapaneseSegmentationMapping.validatedTokens(from: retrySurfaces, in: trimmed) {
-            print("[GeminiTokenizer] validated tokens (retry): \(tokens.map(\.text))")
+            shizenLog("[GeminiTokenizer] validated tokens (retry): \(tokens.map(\.text))")
             let merged = JapaneseSegmentationMapping.mergeColloquialExplanatorySuffixes(tokens, in: trimmed)
-            print("[GeminiTokenizer] merged tokens (retry): \(merged.map(\.text))")
+            shizenLog("[GeminiTokenizer] merged tokens (retry): \(merged.map(\.text))")
             await GeminiJapaneseTokenCache.shared.store(merged, for: trimmed, model: model)
             return Result(tokens: merged)
         }
 
-        print("[GeminiTokenizer] retry validation also failed for surfaces \(retrySurfaces) against \"\(trimmed)\"")
+        shizenLog("[GeminiTokenizer] retry validation also failed for surfaces \(retrySurfaces) against \"\(trimmed)\"")
 
         throw TokenizeError.unusableSegmentation(
             original: surfaces,
@@ -219,7 +219,7 @@ enum GeminiJapaneseTokenizer {
         } else {
             "\(instructionsText)\n\nInput:\n\(text)"
         }
-        print("[GeminiTokenizer] request (isRetry: \(isRetry), model: \(model.rawValue)) prompt:\n\(prompt)")
+        shizenLog("[GeminiTokenizer] request (isRetry: \(isRetry), model: \(model.rawValue)) prompt:\n\(prompt)")
         let requestBody = GenerateContentRequest(
             contents: [
                 .init(parts: [.init(text: prompt)]),
@@ -257,7 +257,7 @@ enum GeminiJapaneseTokenizer {
         }
 
         let rawBody = String(data: data, encoding: .utf8) ?? "<non-utf8 body, \(data.count) bytes>"
-        print("[GeminiTokenizer] response (status \(http.statusCode)) raw body:\n\(rawBody)")
+        shizenLog("[GeminiTokenizer] response (status \(http.statusCode)) raw body:\n\(rawBody)")
 
         let decoded = try JSONDecoder().decode(GenerateContentResponse.self, from: data)
         if let usage = decoded.usageMetadata {
@@ -279,10 +279,10 @@ enum GeminiJapaneseTokenizer {
             throw TokenizeError.invalidResponse
         }
 
-        print("[GeminiTokenizer] response candidate text (isRetry: \(isRetry)):\n\(jsonText)")
+        shizenLog("[GeminiTokenizer] response candidate text (isRetry: \(isRetry)):\n\(jsonText)")
 
         let payload = try JSONDecoder().decode(SegmentationPayload.self, from: jsonData)
-        print("[GeminiTokenizer] decoded tokens (isRetry: \(isRetry)): \(payload.tokens)")
+        shizenLog("[GeminiTokenizer] decoded tokens (isRetry: \(isRetry)): \(payload.tokens)")
         return payload.tokens
     }
 

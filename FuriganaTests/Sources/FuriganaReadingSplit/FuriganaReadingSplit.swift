@@ -5,7 +5,7 @@
 //  Pure helpers for splitting a token reading across kanji with a strict
 //  “joins back exactly” check. Used by JapaneseTokenizer furigana and unit tests.
 //
-//  Keep in sync with ../Dictionary/FuriganaReadingSplit.swift (same file content).
+//  Keep in sync with shizen/Dictionary/FuriganaReadingSplit.swift (same file content).
 //
 
 import Foundation

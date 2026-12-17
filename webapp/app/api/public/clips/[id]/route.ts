@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { requirePublicContentAccess } from "@/lib/client-auth";
 import { db } from "@/lib/db/client";
 import { buildClipPayload, clipReferencedPatternIds } from "@/lib/experiments/clips/payload";
 import { fetchExportedTeachingPatterns } from "@/lib/patterns/export";
@@ -13,9 +14,12 @@ import { isValidClipId, readClipDraft } from "@/lib/experiments/clips/store";
  * their transcript; it just no longer appears in the list.
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   ctx: RouteContext<"/api/public/clips/[id]">
 ) {
+  const denied = await requirePublicContentAccess(request);
+  if (denied) return denied;
+
   const { id } = await ctx.params;
   if (!isValidClipId(id)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });

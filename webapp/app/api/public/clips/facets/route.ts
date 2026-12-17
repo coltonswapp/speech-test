@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { requirePublicContentAccess } from "@/lib/client-auth";
 import { listedClipFacetCounts } from "@/lib/experiments/clips/clip-index";
 
 /**
@@ -12,6 +13,9 @@ import { listedClipFacetCounts } from "@/lib/experiments/clips/clip-index";
  * that level (N3), matching /api/public/clips?jlpt=3.
  */
 export async function GET(request: NextRequest) {
+  const denied = await requirePublicContentAccess(request);
+  if (denied) return denied;
+
   const params = request.nextUrl.searchParams;
   const feedOnly = ["1", "true"].includes(params.get("feed") ?? "");
   const jlptParam = params.get("jlpt");

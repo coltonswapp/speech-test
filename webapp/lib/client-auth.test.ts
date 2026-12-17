@@ -4,7 +4,12 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
-import { firebaseLearnerUid, firebaseStaffTokenMatches, isClientQaAuthorized } from "./client-auth";
+import {
+  firebaseLearnerUid,
+  firebaseStaffTokenMatches,
+  isClientQaAuthorized,
+  isPublicContentAuthorized,
+} from "./client-auth";
 import { isPublicPath } from "./studio-auth";
 
 const QA = "qa-learner-token-aaaaaaaa";
@@ -73,6 +78,69 @@ describe("/api/client route files", () => {
           /requireClientQaAccess\(request\)|requireClientLearner\(request\)|isClientQaAuthorized\(request\)|handleNotePost\(request, isClientQaAuthorized\)/g,
         ),
       ].length;
+      assert.ok(handlers > 0, file);
+      assert.equal(guards, handlers, file);
+    }
+  });
+});
+
+describe("isPublicContentAuthorized", () => {
+  const prev = { qa: process.env.CONTENT_QA_CLIENT_TOKEN, studio: process.env.STUDIO_AGENT_TOKEN };
+  before(() => {
+    process.env.CONTENT_QA_CLIENT_TOKEN = QA;
+    process.env.STUDIO_AGENT_TOKEN = STUDIO;
+  });
+  after(() => {
+    for (const [key, value] of [["CONTENT_QA_CLIENT_TOKEN", prev.qa], ["STUDIO_AGENT_TOKEN", prev.studio]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const req = (token?: string) => {
+    const headers = new Headers();
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    return new NextRequest("http://localhost/api/public/clips", { headers });
+  };
+
+  it("accepts the QA token and the agent bearer", async () => {
+    assert.equal(await isPublicContentAuthorized(req(QA)), true);
+    assert.equal(await isPublicContentAuthorized(req(STUDIO)), true);
+  });
+
+  it("rejects anonymous and forged callers", async () => {
+    assert.equal(await isPublicContentAuthorized(req()), false);
+    assert.equal(await isPublicContentAuthorized(req("nope")), false);
+    const forged = [
+      Buffer.from('{"alg":"RS256","kid":"x"}').toString("base64url"),
+      Buffer.from('{"sub":"u"}').toString("base64url"),
+      "sig",
+    ].join(".");
+    assert.equal(await isPublicContentAuthorized(req(forged)), false);
+  });
+});
+
+describe("/api/public content route files", () => {
+  const roots = [
+    join(process.cwd(), "app/api/public/clips"),
+    join(process.cwd(), "app/api/public/dialogues"),
+  ];
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (name === "route.ts") files.push(path);
+    }
+  };
+  for (const root of roots) walk(root);
+
+  it("guard every HTTP handler with requirePublicContentAccess", () => {
+    assert.ok(files.length >= 4);
+    for (const file of files) {
+      const src = readFileSync(file, "utf8");
+      const handlers = [...src.matchAll(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g)].length;
+      const guards = [...src.matchAll(/requirePublicContentAccess\(request\)/g)].length;
       assert.ok(handlers > 0, file);
       assert.equal(guards, handlers, file);
     }

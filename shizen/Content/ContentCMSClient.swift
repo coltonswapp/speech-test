@@ -5,6 +5,7 @@
 //  Fetches published dialogue lessons from the Content Studio public API.
 //
 
+import FirebaseAuth
 import Foundation
 
 struct CMSDialogueLessonSummary: Hashable, Sendable {
@@ -59,6 +60,18 @@ enum ContentCMSClient {
     }
 
     static var isConfigured: Bool { baseURL != nil }
+
+    /// Bearer for the public content API (clip + lesson payloads). The signed-in
+    /// learner's Firebase ID token, or the DEBUG QA token when signed out. Nil
+    /// when neither is available; the server then answers 401.
+    static func learnerBearer() async -> String? {
+        if let user = Auth.auth().currentUser, !user.isAnonymous,
+           let token = try? await user.getIDToken() {
+            return token
+        }
+        let qa = ContentQAClientToken.resolved
+        return qa.isEmpty ? nil : qa
+    }
 
     /// Studio lesson editor URL for content QA notes. Path-only when no CMS base URL is set.
     static func studioLessonEditorLink(collectionId: String) -> String {
@@ -206,33 +219,39 @@ enum ContentCMSClient {
             completion(.failure(CMSClientError.notConfigured))
             return
         }
-        let url = baseURL
-            .appendingPathComponent("api")
-            .appendingPathComponent("public")
-            .appendingPathComponent("dialogues")
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error {
-                completion(.failure(error))
-                return
+        Task {
+            let bearer = await learnerBearer()
+            let url = baseURL
+                .appendingPathComponent("api")
+                .appendingPathComponent("public")
+                .appendingPathComponent("dialogues")
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if let bearer {
+                request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
             }
-            guard let http = response as? HTTPURLResponse else {
-                completion(.failure(CMSClientError.invalidResponse))
-                return
-            }
-            guard (200 ... 299).contains(http.statusCode), let data else {
-                completion(.failure(CMSClientError.httpStatus(http.statusCode)))
-                return
-            }
-            do {
-                let index = try parseLessonIndex(data)
-                writeCachedLessonIndex(data)
-                completion(.success(index))
-            } catch {
-                completion(.failure(error))
-            }
-        }.resume()
+            URLSession.shared.dataTask(with: request) { data, response, error in
+                if let error {
+                    completion(.failure(error))
+                    return
+                }
+                guard let http = response as? HTTPURLResponse else {
+                    completion(.failure(CMSClientError.invalidResponse))
+                    return
+                }
+                guard (200 ... 299).contains(http.statusCode), let data else {
+                    completion(.failure(CMSClientError.httpStatus(http.statusCode)))
+                    return
+                }
+                do {
+                    let index = try parseLessonIndex(data)
+                    writeCachedLessonIndex(data)
+                    completion(.success(index))
+                } catch {
+                    completion(.failure(error))
+                }
+            }.resume()
+        }
     }
 
     static func fetchDialogueCollection(
@@ -247,41 +266,48 @@ enum ContentCMSClient {
             }
             return
         }
-        let url = baseURL
-            .appendingPathComponent("api")
-            .appendingPathComponent("public")
-            .appendingPathComponent("dialogues")
-            .appendingPathComponent(id)
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error {
-                if let cached = readCachedCollectionData(id: id) {
-                    completion(.success(cached))
-                } else {
-                    completion(.failure(error))
+        Task {
+            let bearer = await learnerBearer()
+            let url = baseURL
+                .appendingPathComponent("api")
+                .appendingPathComponent("public")
+                .appendingPathComponent("dialogues")
+                .appendingPathComponent(id)
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if let bearer {
+                request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            }
+            URLSession.shared.dataTask(with: request) { data, response, error in
+                if let error {
+                    if let cached = readCachedCollectionData(id: id) {
+                        completion(.success(cached))
+                    } else {
+                        completion(.failure(error))
+                    }
+                    return
                 }
-                return
-            }
-            guard let http = response as? HTTPURLResponse else {
-                completion(.failure(CMSClientError.invalidResponse))
-                return
-            }
-            guard (200 ... 299).contains(http.statusCode), let data else {
-                if let cached = readCachedCollectionData(id: id) {
-                    completion(.success(cached))
-                } else {
-                    completion(.failure(CMSClientError.httpStatus(http.statusCode)))
+                guard let http = response as? HTTPURLResponse else {
+                    completion(.failure(CMSClientError.invalidResponse))
+                    return
                 }
-                return
-            }
-            writeCachedCollectionData(data, id: id)
-            completion(.success(data))
-        }.resume()
+                guard (200 ... 299).contains(http.statusCode), let data else {
+                    if let cached = readCachedCollectionData(id: id) {
+                        completion(.success(cached))
+                    } else {
+                        completion(.failure(CMSClientError.httpStatus(http.statusCode)))
+                    }
+                    return
+                }
+                writeCachedCollectionData(data, id: id)
+                completion(.success(data))
+            }.resume()
+        }
     }
 
-    /// Marks one scene checked off in Studio content QA.
-    /// Public lesson fetches stay unauthenticated; this write sends `Authorization: Bearer`.
+    /// Marks one scene checked off in Studio content QA. Sends the staff
+    /// `Authorization: Bearer` (public lesson fetches use the learner token via
+    /// `learnerBearer()`; this QA write needs staff access specifically).
     static func checkOffScene(
         collectionId: String,
         slug: String,

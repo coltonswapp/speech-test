@@ -25,6 +25,15 @@ describe("parseIssueRef", () => {
     );
   });
 
+  it("accepts clip issue URLs on api.shizenapp.com", () => {
+    const key = "cfb_rmhDq5Yj9HtA";
+    const expected = { subject: "clip" as const, key };
+    const url = `https://api.shizenapp.com/content/issues/clip-${key}`;
+
+    assert.deepEqual(parseIssueRef(url), expected);
+    assert.deepEqual(parseIssueRef(`${url}?from=slack#attempts`), expected);
+  });
+
   it("accepts a scene issue URL", () => {
     assert.deepEqual(parseIssueRef("https://studio.example/content/issues/scene-abc_1"), {
       subject: "scene",

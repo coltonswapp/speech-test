@@ -17,7 +17,7 @@
 //
 // Talks to Studio over HTTP. Default: the local dev server
 // (http://localhost:3000, which uses the same R2 and database as prod).
-// `--studio https://shizen-studio.vercel.app` runs against prod instead; that
+// `--studio https://api.shizenapp.com` runs against prod instead; that
 // needs STUDIO_AGENT_TOKEN in .env.local (same value as in Vercel).
 import { spawn } from "node:child_process";
 import path from "node:path";

@@ -17,7 +17,7 @@ import type { TokenSyncFlag } from "@/lib/dialogue/types";
  *   (https://api2.cursor.sh/automations/webhook/...)
  * - AUTO_STAMP_REVIEW_WEBHOOK_KEY — bearer / X-Automation-Key sender key
  * - STUDIO_PUBLIC_BASE_URL — optional deep-link origin
- *   (default https://shizen-studio.vercel.app)
+ *   (default https://api.shizenapp.com)
  *
  * lineMarkAttentionCount = count of `no-gap` flags (raised when a derived
  * line mark sits in a too-short silence gap before the next speaker onset).
@@ -41,7 +41,7 @@ export type AutoStampReviewWebhookPayload = {
   wallSeconds: number | null;
 };
 
-const DEFAULT_STUDIO_PUBLIC_BASE_URL = "https://shizen-studio.vercel.app";
+const DEFAULT_STUDIO_PUBLIC_BASE_URL = "https://api.shizenapp.com";
 const WEBHOOK_TIMEOUT_MS = 8_000;
 
 let missingEnvLogged = false;

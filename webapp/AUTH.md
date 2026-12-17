@@ -19,13 +19,17 @@ A cookie named `next-auth.session-token` is not trusted until it decrypts: befor
 1. Google Cloud Console → OAuth client (Web).
 2. Authorized redirect URIs:
    - `http://localhost:3000/api/auth/callback/google`
-   - `https://shizen-studio.vercel.app/api/auth/callback/google`
+   - `https://api.shizenapp.com/api/auth/callback/google`
+   - `https://shizen-studio.vercel.app/api/auth/callback/google` (keep through verification and the rollback window)
 3. Vercel env:
-   - `NEXTAUTH_URL=https://shizen-studio.vercel.app`
+   - `NEXTAUTH_URL=https://api.shizenapp.com`
+   - `STUDIO_PUBLIC_BASE_URL=https://api.shizenapp.com`
    - `NEXTAUTH_SECRET` (random 32+ chars)
    - `GOOGLE_CLIENT_ID`
    - `GOOGLE_CLIENT_SECRET`
    - `STUDIO_ALLOWED_EMAILS` (comma-separated, e.g. `coltonbswapp@gmail.com`)
+
+Open Studio on `https://api.shizenapp.com` to sign in. Existing Studio sessions are scoped to the old host, so sign in again on the new host.
 
 Off-list Google accounts get AccessDenied.
 

@@ -78,7 +78,7 @@ POST /api/client/content-qa/dialogues/:collectionId/scenarios/:slug/check-off
 
 ```bash
 export CONTENT_QA_CLIENT_TOKEN=…   # or a Studio agent token (Settings → Agent tokens, or env STUDIO_AGENT_TOKEN)
-export BASE=https://shizen-studio.vercel.app
+export BASE=https://api.shizenapp.com
 
 curl -sS -X POST \
   "$BASE/api/client/content-qa/dialogues/train-station/scenarios/buying-a-ticket/check-off" \
@@ -165,7 +165,7 @@ Local with auth unset / `STUDIO_AUTH_BYPASS=1`: writes work without a bearer (sa
 
 ## 3. Other endpoints
 
-Base (prod): `https://shizen-studio.vercel.app`
+Base (prod): `https://api.shizenapp.com`
 
 ### 3.1 Get / granular upsert (client)
 

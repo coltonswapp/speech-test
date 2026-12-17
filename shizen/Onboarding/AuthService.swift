@@ -101,6 +101,9 @@ final class AuthService: NSObject {
     var canCreateLearnerDocuments: Bool { hasSignedInUserId }
 
     static let userDidChangeNotification = Notification.Name("AuthService.userDidChange")
+    /// Posted after an interactive sign-in succeeds (not a silent session restore
+    /// at launch), so the UI can welcome the user back.
+    static let didSignInInteractivelyNotification = Notification.Name("AuthService.didSignInInteractively")
 
     private var authStateHandle: AuthStateDidChangeListenerHandle?
     private var accountOperationInProgress = false
@@ -192,14 +195,21 @@ final class AuthService: NSObject {
     /// Returns true when Firebase created the user during this sign-in.
     @discardableResult
     func signIn(with provider: AuthProvider, presenting viewController: UIViewController) async throws -> Bool {
+        let created: Bool
         switch provider {
         case .apple:
-            return try await signInWithApple(presenting: viewController)
+            created = try await signInWithApple(presenting: viewController)
         case .google:
-            return try await signInWithGoogle(presenting: viewController)
+            created = try await signInWithGoogle(presenting: viewController)
         case .email:
-            return try await signInWithEmail(presenting: viewController)
+            created = try await signInWithEmail(presenting: viewController)
         }
+        // Reached only when sign-in succeeded (a throw returns above). Distinct
+        // from the launch-time session restore, which never calls this.
+        await MainActor.run {
+            NotificationCenter.default.post(name: Self.didSignInInteractivelyNotification, object: self)
+        }
+        return created
     }
 
     func signInWithApple(presenting viewController: UIViewController) async throws -> Bool {
@@ -663,6 +673,14 @@ extension AuthService: ASAuthorizationControllerDelegate {
 
 extension AuthService: ASAuthorizationControllerPresentationContextProviding {
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        presentingWindow ?? Self.keyWindow() ?? ASPresentationAnchor()
+        if let presentingWindow { return presentingWindow }
+        if let keyWindow = Self.keyWindow() { return keyWindow }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first {
+            return UIWindow(windowScene: scene)
+        }
+        // Unreachable during an interactive sign-in; init(frame:) avoids the
+        // iOS 26-deprecated UIWindow() no-arg initializer.
+        return ASPresentationAnchor(frame: .zero)
     }
 }

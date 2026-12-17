@@ -324,6 +324,8 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
 
     /// Feed autoplay: starts now, or as soon as the embed is ready.
     func startPlayback() {
+        // Gated: the clip's payload failed to load, so don't autoplay the video.
+        guard !loadFailed else { return }
         applyPendingTranscriptScale()
         applyPreferredPlaybackRate()
         playerView.play()
@@ -381,6 +383,9 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     private let clipID: String
     private let preview: ClipSummary?
     private var payload: ClipPayload?
+    /// The payload fetch failed (e.g. a 401), so the preview video is gated: the
+    /// feed must not autoplay it. Reset each time loading is retried.
+    private var loadFailed = false
     /// What the embed was last loaded with, so the payload doesn't reload a preview-started player.
     private var loadedMedia: (videoID: String, startSec: Double)?
 
@@ -904,7 +909,9 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
             highlightsView.bottomAnchor.constraint(equalTo: highlightsScrollView.contentLayoutGuide.bottomAnchor, constant: -32),
             highlightsView.widthAnchor.constraint(equalTo: highlightsScrollView.frameLayoutGuide.widthAnchor, constant: -40),
 
-            statusLabel.centerYAnchor.constraint(equalTo: outerScrollView.centerYAnchor),
+            // Just below the player, not centered over the video, so a load
+            // error (e.g. a 401 on the transcript) is readable on the background.
+            statusLabel.topAnchor.constraint(equalTo: playerView.bottomAnchor, constant: 20),
             statusLabel.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 32),
             statusLabel.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -32),
             spinner.centerXAnchor.constraint(equalTo: outerScrollView.centerXAnchor),
@@ -2221,6 +2228,7 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
     // MARK: - Loading
 
     private func load() {
+        loadFailed = false
         if let preloadedPayload, preloadedPayload.clipID == clipID {
             apply(preloadedPayload)
             return
@@ -2232,8 +2240,16 @@ final class ClipPlayerViewController: UIViewController, UIScrollViewDelegate, UI
                 let payload = try await ContentCMSClient.fetchClip(id: self?.clipID ?? "")
                 self?.apply(payload)
             } catch {
-                self?.spinner.stopAnimating()
-                self?.statusLabel.text = "Couldn’t load this clip.\n\(error.localizedDescription)"
+                guard let self else { return }
+                self.spinner.stopAnimating()
+                // applyPreview() already started the YouTube video from the list
+                // row; only the transcript fetch failed (e.g. a 401). Stop the
+                // video and controls so it isn't playing behind the error, and
+                // keep the feed from autoplaying it when this page is current.
+                self.loadFailed = true
+                self.playerView.pause()
+                self.setTransportEnabled(false)
+                self.statusLabel.text = "Couldn’t load this clip.\n\(error.localizedDescription)"
             }
         }
     }

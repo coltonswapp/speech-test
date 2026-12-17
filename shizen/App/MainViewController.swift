@@ -67,7 +67,10 @@ final class MainViewController: UIViewController {
     private var lastObservedVerticalOffset: CGFloat = 0
     private var verticalScrollObservations: [NSKeyValueObservation] = []
     private var authObserver: NSObjectProtocol?
+    private var signInToastObserver: NSObjectProtocol?
     private var isPresentingAuthGate = false
+    /// Frosts the home screen while signed out, behind the login sheet.
+    private let signedOutBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     /// The clip menu button while the feed is immersive; nil otherwise.
     private var feedOptionsItem: UIBarButtonItem?
     /// The feed tab is the nearest page, so the bar shows its expand button.
@@ -100,12 +103,46 @@ final class MainViewController: UIViewController {
         pagingScrollView.delegate = self
         configureLessonTrackMenu()
         installVerticalScrollObservers()
+        setupSignedOutBlur()
         observeAuthGate()
     }
 
     deinit {
         if let authObserver {
             NotificationCenter.default.removeObserver(authObserver)
+        }
+        if let signInToastObserver {
+            NotificationCenter.default.removeObserver(signInToastObserver)
+        }
+    }
+
+    // MARK: - Signed-out blur
+
+    private func setupSignedOutBlur() {
+        signedOutBlur.translatesAutoresizingMaskIntoConstraints = false
+        signedOutBlur.isHidden = true
+        signedOutBlur.alpha = 0
+        view.addSubview(signedOutBlur)
+        NSLayoutConstraint.activate([
+            signedOutBlur.topAnchor.constraint(equalTo: view.topAnchor),
+            signedOutBlur.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            signedOutBlur.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            signedOutBlur.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+
+    /// Frosts (or clears) the home screen behind the login sheet.
+    private func setHomeBlur(_ visible: Bool) {
+        if visible {
+            view.bringSubviewToFront(signedOutBlur)
+            signedOutBlur.isHidden = false
+            UIView.animate(withDuration: 0.25) { self.signedOutBlur.alpha = 1 }
+        } else if !signedOutBlur.isHidden {
+            UIView.animate(withDuration: 0.25) {
+                self.signedOutBlur.alpha = 0
+            } completion: { _ in
+                if self.signedOutBlur.alpha == 0 { self.signedOutBlur.isHidden = true }
+            }
         }
     }
 
@@ -242,13 +279,23 @@ final class MainViewController: UIViewController {
                 self?.presentAuthGateIfNeeded()
             }
         }
+        signInToastObserver = NotificationCenter.default.addObserver(
+            forName: AuthService.didSignInInteractivelyNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            // Slight delay so it lands after the login sheet starts dismissing.
+            ToastManager.shared.showBanner(symbol: "checkmark.circle.fill", text: "Welcome Back", delay: 0.35)
+        }
     }
 
     private func presentAuthGateIfNeeded() {
         guard AuthService.shared.userId == nil else {
+            setHomeBlur(false)
             presentAccessGateIfNeeded()
             return
         }
+        setHomeBlur(true)
         presentLoginSheet()
     }
 

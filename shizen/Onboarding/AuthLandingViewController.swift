@@ -10,7 +10,7 @@ final class AuthLandingViewController: UIViewController {
     /// Runs once the production sheet is gone after sign-in, so the caller can route.
     var onSignedIn: (() -> Void)?
 
-    /// Page sheet over the app: Apple or Google. No close control; the user signs in to leave.
+    /// Page sheet over the app: Apple, Google, or an existing email account. No close control; the user signs in to leave.
     static func makeLoginSheet(onSignedIn: (() -> Void)? = nil) -> UINavigationController {
         let landing = AuthLandingViewController()
         landing.onSignedIn = onSignedIn
@@ -53,6 +53,7 @@ final class AuthLandingViewController: UIViewController {
             onAppleSignIn: { [weak self] in self?.appleTapped() },
             onLogin: { [weak self] in self?.loginTapped() },
             onSignUp: { [weak self] in self?.signUpTapped() },
+            onEmailSignIn: { [weak self] in self?.emailTapped() },
             revealsAuthOnGetStarted: true,
             hidesSignUp: !isPreviewMode
         )
@@ -110,6 +111,10 @@ final class AuthLandingViewController: UIViewController {
 
     @objc private func loginTapped() {
         signInThenOnboard(provider: .google)
+    }
+
+    private func emailTapped() {
+        signInThenOnboard(provider: .email)
     }
 
     @objc private func signUpTapped() {

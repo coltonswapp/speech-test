@@ -321,7 +321,7 @@ final class UserProfileViewController: UIViewController {
     private func confirmLogOut() {
         let alert = UIAlertController(
             title: "Log out?",
-            message: "You can sign in again with Apple or Google.",
+            message: "You can sign in again anytime.",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -364,6 +364,7 @@ final class UserProfileViewController: UIViewController {
         switch AuthService.shared.signInProvider {
         case .apple: "Apple"
         case .google: "Google"
+        case .email: "your password"
         case nil: "your sign-in"
         }
     }

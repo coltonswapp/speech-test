@@ -10,6 +10,8 @@ import UIKit
 enum AuthProvider: String {
     case apple
     case google
+    /// Existing accounts only, such as the App Review login. There is no email sign-up in the app.
+    case email
 }
 
 struct AuthAccount {
@@ -28,6 +30,7 @@ enum AuthServiceError: LocalizedError {
     case invalidAppleResponse
     case notSignedIn
     case unsupportedProvider
+    case incorrectEmailOrPassword
 
     var errorDescription: String? {
         switch self {
@@ -48,7 +51,9 @@ enum AuthServiceError: LocalizedError {
         case .notSignedIn:
             return "A signed-in account is required."
         case .unsupportedProvider:
-            return "This account doesn’t use Apple or Google sign-in, so it can’t be confirmed here."
+            return "This account’s sign-in method can’t be confirmed here."
+        case .incorrectEmailOrPassword:
+            return "That email and password don’t match an account."
         }
     }
 }
@@ -59,7 +64,7 @@ enum AuthServiceError: LocalizedError {
 final class AuthService: NSObject {
     static let shared = AuthService()
 
-    /// Non-anonymous Firebase Auth uid. Apple and Google credentials resolve to this.
+    /// Non-anonymous Firebase Auth uid. Apple, Google, and email credentials resolve to this.
     private(set) var userId: String?
 
     var hasSignedInUserId: Bool { userId != nil }
@@ -81,7 +86,7 @@ final class AuthService: NSObject {
         return AuthAccount(title: "Account", subtitle: provider, isSignedIn: true)
     }
 
-    /// The provider account deletion confirms with: Apple when linked, else Google.
+    /// The provider account deletion confirms with: Apple when linked, else Google, else email.
     var signInProvider: AuthProvider? {
         guard let user = Auth.auth().currentUser, !user.isAnonymous else { return nil }
         return try? Self.deletionProvider(for: user)
@@ -192,6 +197,8 @@ final class AuthService: NSObject {
             return try await signInWithApple(presenting: viewController)
         case .google:
             return try await signInWithGoogle(presenting: viewController)
+        case .email:
+            return try await signInWithEmail(presenting: viewController)
         }
     }
 
@@ -245,6 +252,26 @@ final class AuthService: NSObject {
             throw error
         } catch {
             throw Self.mappedGoogleError(error)
+        }
+    }
+
+    /// Signs in to an account that already exists; it never creates one.
+    func signInWithEmail(presenting viewController: UIViewController) async throws -> Bool {
+        try beginAccountOperation()
+        defer { accountOperationInProgress = false }
+        start()
+        let entry = try await EmailPasswordPrompt.present(
+            title: "Sign in with email",
+            message: "For existing email accounts. New here? Continue with Apple or Google.",
+            actionTitle: "Sign In",
+            from: viewController
+        )
+        do {
+            return try await signInToFirebase(
+                with: EmailAuthProvider.credential(withEmail: entry.email, password: entry.password)
+            )
+        } catch {
+            throw Self.mappedEmailError(error)
         }
     }
 
@@ -351,6 +378,25 @@ final class AuthService: NSObject {
             }
             try await user.reauthenticate(with: credential)
             return nil
+
+        case .email:
+            guard let email = user.email, !email.isEmpty else { throw AuthServiceError.unsupportedProvider }
+            let entry = try await EmailPasswordPrompt.present(
+                title: "Confirm your password",
+                message: "Enter the password for \(email) to delete this account.",
+                actionTitle: "Delete Account",
+                actionStyle: .destructive,
+                fixedEmail: email,
+                from: viewController
+            )
+            do {
+                try await user.reauthenticate(
+                    with: EmailAuthProvider.credential(withEmail: email, password: entry.password)
+                )
+            } catch {
+                throw Self.mappedEmailError(error)
+            }
+            return nil
         }
     }
 
@@ -402,6 +448,7 @@ final class AuthService: NSObject {
         let providers = Set(user.providerData.map(\.providerID))
         if providers.contains("apple.com") { return .apple }
         if providers.contains("google.com") { return .google }
+        if providers.contains("password") { return .email }
         throw AuthServiceError.unsupportedProvider
     }
 
@@ -437,6 +484,7 @@ final class AuthService: NSObject {
         let providers = Set(user.providerData.map(\.providerID))
         if providers.contains("apple.com") { return "Signed in with Apple" }
         if providers.contains("google.com") { return "Signed in with Google" }
+        if providers.contains("password") { return "Signed in with email" }
         return "Signed in"
     }
 
@@ -527,6 +575,16 @@ final class AuthService: NSObject {
         if nsError.domain == kGIDSignInErrorDomain,
            nsError.code == GIDSignInError.canceled.rawValue {
             return AuthServiceError.canceled
+        }
+        return error
+    }
+
+    /// One message for every wrong-credential case, so it doesn't reveal which emails have accounts.
+    private static func mappedEmailError(_ error: Error) -> Error {
+        let nsError = error as NSError
+        let incorrect: [AuthErrorCode] = [.wrongPassword, .invalidCredential, .userNotFound, .invalidEmail]
+        if nsError.domain == AuthErrors.domain, incorrect.contains(where: { $0.rawValue == nsError.code }) {
+            return AuthServiceError.incorrectEmailOrPassword
         }
         return error
     }

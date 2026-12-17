@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { requirePublicContentAccess } from "@/lib/client-auth";
 import { CLIP_SHUFFLE_SEED, decodeClipCursor, listPublicClips } from "@/lib/experiments/clips/clip-index";
 import { YOUTUBE_ID_PATTERN } from "@/lib/experiments/clips/types";
 import { CLIP_TAG_FACETS, type ClipTagFacet } from "@/lib/experiments/clips/tags";
@@ -42,6 +43,9 @@ const PUBLIC_CLIPS_MAX_LIMIT = 50;
  * values (case-insensitive substring), e.g. `?q=ラーメン` or `?q=kansai`.
  */
 export async function GET(request: NextRequest) {
+  const denied = await requirePublicContentAccess(request);
+  if (denied) return denied;
+
   const params = request.nextUrl.searchParams;
   const levelParam = params.get("level");
   const level = levelParam === null ? null : Number(levelParam);

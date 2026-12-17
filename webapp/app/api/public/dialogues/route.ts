@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { requirePublicContentAccess } from "@/lib/client-auth";
 import {
   listPublicCurriculumUnits,
   listPublicDialogueCollections,
 } from "@/lib/dialogue/public-api";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const denied = await requirePublicContentAccess(request);
+  if (denied) return denied;
+
   const [units, collections] = await Promise.all([
     listPublicCurriculumUnits(),
     listPublicDialogueCollections(),
@@ -12,9 +17,9 @@ export async function GET() {
   return NextResponse.json(
     { units, collections },
     {
-      headers: {
-        "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
-      },
+      // Per-account now, so no shared CDN caching (a cached 200 could reach an
+      // unauthenticated caller).
+      headers: { "Cache-Control": "private, no-store" },
     }
   );
 }

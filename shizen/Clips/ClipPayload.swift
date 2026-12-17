@@ -557,6 +557,9 @@ extension ContentCMSClient {
         }
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        if let bearer = await ContentCMSClient.learnerBearer() {
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw CMSClientError.invalidResponse }
         guard (200 ... 299).contains(http.statusCode) else {

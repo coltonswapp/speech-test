@@ -109,3 +109,29 @@ export async function requireClientQaAccess(request: NextRequest): Promise<NextR
   if (await isClientQaAuthorized(request)) return null;
   return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 }
+
+/**
+ * Public learner content (clip + dialogue lesson payloads). Allowed:
+ * any signed-in (non-anonymous) app user, the CONTENT_QA_CLIENT_TOKEN
+ * (DEBUG iOS), a Studio agent bearer (MCP tools, see studio-mcp/src/client.ts),
+ * or a verified Studio session. Blocks anonymous/unauthenticated callers so
+ * the content the app gates behind Pro isn't served to the open internet.
+ *
+ * This ties content access to a real account; it does NOT check Pro
+ * entitlement — there is no server-side entitlement yet (see the audit).
+ */
+export async function isPublicContentAuthorized(request: NextRequest): Promise<boolean> {
+  if (!authIsEnforced()) return true;
+  const authorization = request.headers.get("authorization");
+  if (contentQaClientTokenMatches(authorization)) return true;
+  if (await studioAgentBearerMatches(authorization)) return true;
+  if ((await firebaseLearnerUid(authorization)) !== null) return true;
+  return hasVerifiedStudioSession(request);
+}
+
+export async function requirePublicContentAccess(
+  request: NextRequest,
+): Promise<NextResponse | null> {
+  if (await isPublicContentAuthorized(request)) return null;
+  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+}

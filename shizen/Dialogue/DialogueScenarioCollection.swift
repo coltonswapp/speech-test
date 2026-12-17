@@ -297,10 +297,10 @@ private struct DialogueScenarioCollectionFile: Decodable {
                 }.filter { !$0.isEmpty }
                 let correct = correctChoice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 guard !promptText.isEmpty else {
-                    print("[inline-question] DROPPED \(scenarioID)#\(fallbackIndex): empty prompt choices=\(optionChoices.count) correct=\(correct.isEmpty ? "empty" : "ok")")
+                    shizenLog("[inline-question] DROPPED \(scenarioID)#\(fallbackIndex): empty prompt choices=\(optionChoices.count) correct=\(correct.isEmpty ? "empty" : "ok")")
                     return nil
                 }
-                print("[inline-question] decoded \(scenarioID)#\(fallbackIndex) prompt=\(promptText) choices=\(optionChoices.count)")
+                shizenLog("[inline-question] decoded \(scenarioID)#\(fallbackIndex) prompt=\(promptText) choices=\(optionChoices.count)")
                 return GrammarScenarioLine(
                     speaker: "",
                     japanese: promptText,
@@ -576,9 +576,9 @@ enum DialogueScenarioCollectionCatalog {
         completion: @escaping (DialogueScenarioCollection?) -> Void
     ) {
         refreshCachesIfExportFormatChanged()
-        print("[inline-question] fetch \(id) cms=\(ContentCMSClient.isConfigured) base=\(ContentCMSClient.baseURL?.absoluteString ?? "nil")")
+        shizenLog("[inline-question] fetch \(id) cms=\(ContentCMSClient.isConfigured) base=\(ContentCMSClient.baseURL?.absoluteString ?? "nil")")
         guard ContentCMSClient.isConfigured else {
-            print("[inline-question] fetch \(id) using bundled/cache — CMS not configured")
+            shizenLog("[inline-question] fetch \(id) using bundled/cache — CMS not configured")
             let result = collection(id: id)
             DispatchQueue.main.async { completion(result) }
             return
@@ -649,13 +649,13 @@ enum DialogueScenarioCollectionCatalog {
                         }
                     }
                 } catch {
-                    print("[inline-question] DECODE FAILED \(id): \(error)")
-                    print("DialogueScenarioCollection: decode failed for \(id): \(error)")
+                    shizenLog("[inline-question] DECODE FAILED \(id): \(error)")
+                    shizenLog("DialogueScenarioCollection: decode failed for \(id): \(error)")
                     finishFetch(id: id, result: collection(id: id))
                 }
             case .failure(let error):
-                print("[inline-question] FETCH FAILED \(id): \(error) — falling back to cache/bundle")
-                print("DialogueScenarioCollection: fetch failed for \(id): \(error)")
+                shizenLog("[inline-question] FETCH FAILED \(id): \(error) — falling back to cache/bundle")
+                shizenLog("DialogueScenarioCollection: fetch failed for \(id): \(error)")
                 finishFetch(id: id, result: collection(id: id))
             }
         }
@@ -688,7 +688,7 @@ enum DialogueScenarioCollectionCatalog {
             let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let scenarios = root["scenarios"] as? [[String: Any]]
         else {
-            print("[inline-question] raw \(collectionID): could not parse JSON object")
+            shizenLog("[inline-question] raw \(collectionID): could not parse JSON object")
             return
         }
         for scenario in scenarios {
@@ -696,7 +696,7 @@ enum DialogueScenarioCollectionCatalog {
             let lines = (scenario["scenario"] as? [String: Any])?["lines"] as? [[String: Any]] ?? []
             let types = lines.map { $0["type"] as? String ?? "spoken" }
             let inlineCount = types.filter { $0 == "inline-question" }.count
-            print("[inline-question] raw \(scenarioID): \(inlineCount)/\(lines.count) inline-question types=\(types)")
+            shizenLog("[inline-question] raw \(scenarioID): \(inlineCount)/\(lines.count) inline-question types=\(types)")
         }
     }
 
@@ -707,7 +707,7 @@ enum DialogueScenarioCollectionCatalog {
                 guard line.isInlineQuestion else { return nil }
                 return "#\(index) \(line.inlineQuestion?.prompt ?? "?")"
             }
-            print("[inline-question] decoded \(scenario.id): \(inline.count)/\(lines.count) kept \(inline)")
+            shizenLog("[inline-question] decoded \(scenario.id): \(inline.count)/\(lines.count) kept \(inline)")
         }
     }
 
@@ -816,7 +816,7 @@ enum DialogueScenarioCollectionCatalog {
     }()
 
     /// Collection JSON files bundled with the app. Add new collection ids here.
-    private static let bundledResourceNames = ["train-station"]
+    private static let bundledResourceNames = ["train-station", "onboarding-sample"]
 
     private static func decodeCollection(resourceName: String) -> DialogueScenarioCollection? {
         guard let url = bundleJSONURL(resourceName: resourceName),

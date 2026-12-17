@@ -64,7 +64,7 @@ enum GeminiContextualGloss {
             throw GlossError.unavailable
         }
 
-        print("[GeminiContextualGloss] explaining \"\(surface)\" in sentence: \"\(sentence)\" via gateway")
+        shizenLog("[GeminiContextualGloss] explaining \"\(surface)\" in sentence: \"\(sentence)\" via gateway")
 
         let response = try await LLMGatewayClient.post(
             "v1/generate",

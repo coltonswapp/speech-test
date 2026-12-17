@@ -127,7 +127,7 @@ extension LLMGatewayClient {
         do {
             let _: LessonFeedbackAck = try await post("v1/lesson-feedback", body: body)
         } catch {
-            print("[LessonFeedback] send failed: \(error)")
+            shizenLog("[LessonFeedback] send failed: \(error)")
         }
     }
 

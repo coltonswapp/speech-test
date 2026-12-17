@@ -90,7 +90,7 @@ enum JapaneseSegmentationMapping {
     /// Maps model surfaces to tokens only when every surface is an exact input substring in order.
     static func validatedTokens(from surfaces: [String], in text: String) -> [JapaneseToken]? {
         guard !surfaces.isEmpty else {
-            print("[JapaneseSegmentationMapping] rejected: no surfaces returned")
+            shizenLog("[JapaneseSegmentationMapping] rejected: no surfaces returned")
             return nil
         }
 
@@ -101,11 +101,11 @@ enum JapaneseSegmentationMapping {
         for surface in surfaces {
             let word = surface.trimmingCharacters(in: .whitespacesAndNewlines)
             guard isAcceptableSurface(word) else {
-                print("[JapaneseSegmentationMapping] rejected: blank surface in \(surfaces)")
+                shizenLog("[JapaneseSegmentationMapping] rejected: blank surface in \(surfaces)")
                 return nil
             }
             guard let range = text.range(of: word, range: searchStart..<text.endIndex) else {
-                print("[JapaneseSegmentationMapping] rejected: surface \"\(word)\" not found in order in \"\(text)\" (searched from remaining: \"\(text[searchStart...])\")")
+                shizenLog("[JapaneseSegmentationMapping] rejected: surface \"\(word)\" not found in order in \"\(text)\" (searched from remaining: \"\(text[searchStart...])\")")
                 return nil
             }
 
@@ -120,7 +120,7 @@ enum JapaneseSegmentationMapping {
         guard coversInput(tokens, in: text) else {
             let significantInput = text.filter { !$0.isWhitespace && !isAllPunctuationOrWhitespace(String($0)) }
             let mapped = tokens.map(\.text).joined().filter { !$0.isWhitespace }
-            print("[JapaneseSegmentationMapping] rejected: coverage \(mapped.count)/\(significantInput.count) chars below 90% threshold for \"\(text)\"")
+            shizenLog("[JapaneseSegmentationMapping] rejected: coverage \(mapped.count)/\(significantInput.count) chars below 90% threshold for \"\(text)\"")
             return nil
         }
         return tokens

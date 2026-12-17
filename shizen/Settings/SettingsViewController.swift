@@ -112,6 +112,7 @@ final class SettingsViewController: UIViewController {
         case clearAudioCache(subtitle: String)
         /// The current version's changelog. Only when whats_new.json has items for it.
         case whatsNew(version: String)
+        case gestureGuide
         /// Kana and Grammar: Debug builds only until they ship.
         case learning(LearningRow)
         case rateApp
@@ -616,6 +617,15 @@ final class SettingsViewController: UIViewController {
                 accessories: [.disclosureIndicator()]
             )
 
+        case .gestureGuide:
+            SettingsMenuStyle.apply(
+                to: cell,
+                title: "Gesture Guide",
+                subtitle: "Tap, swipe, and break down lines with Hana",
+                symbolName: "hand.draw",
+                accessories: [.disclosureIndicator()]
+            )
+
         case .learning(let row):
             SettingsMenuStyle.apply(
                 to: cell,
@@ -726,6 +736,7 @@ final class SettingsViewController: UIViewController {
             generalItems.append(.whatsNew(version: version.featureKey))
         }
         generalItems += [
+            .gestureGuide,
             .sounds,
             .permissions,
             .clearAudioCache(subtitle: audioCacheSubtitle()),
@@ -1083,6 +1094,8 @@ final class SettingsViewController: UIViewController {
             presentClearAudioCacheConfirmation()
         case .whatsNew:
             WhatsNewFlowPresenter.presentFromSettings(from: navigationController ?? self)
+        case .gestureGuide:
+            (navigationController ?? self).present(GestureCoachViewController.makeSheet(), animated: true)
         case .learning(let row):
             openLearning(row)
         case .rateApp:

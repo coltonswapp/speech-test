@@ -23,7 +23,19 @@ final class GestureCoachViewController: UIViewController {
         return coach
     }
 
+    /// Called once when the coach closes, by finishing, its X, or a swipe down.
     var onFinish: (() -> Void)?
+
+    private func notifyClosed() {
+        guard let onFinish else { return }
+        self.onFinish = nil
+        onFinish()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed { notifyClosed() }
+    }
 
     fileprivate struct Line {
         let speaker: String
@@ -468,6 +480,7 @@ final class GestureCoachViewController: UIViewController {
         dismissCallout(animated: false)
         guard phase == .swipeRight, Self.lines.indices.contains(lineIndex), presentedViewController == nil else { return }
         stopHints()
+        FeatureTips.markLearned(FeatureTips.swipeToInspect)
         hana.cheer("Here's the breakdown!")
         UISelectionFeedbackGenerator().selectionChanged()
         // Just long enough for the bubble to start snapping back; Hana's cheer keeps
@@ -517,7 +530,7 @@ final class GestureCoachViewController: UIViewController {
     private func finish() {
         stopHints()
         let presenter = presentingViewController ?? self
-        presenter.dismiss(animated: true) { [onFinish] in onFinish?() }
+        presenter.dismiss(animated: true) { [weak self] in self?.notifyClosed() }
     }
 
     // MARK: Ghost-hand hints
@@ -922,6 +935,7 @@ private final class GestureCoachBreakdownSheetController: UIViewController, UISc
         }
         phase = .done
         stopHints()
+        FeatureTips.markLearned(FeatureTips.holdToMultiSelect)
         targetOutline.setVisible(false)
         // Then why it matters, while the phrase's gloss is on screen.
         hana.cheer("You've got it! That's a whole phrase.", burst: .medium) { [weak self] in

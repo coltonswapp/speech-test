@@ -2778,6 +2778,14 @@ extension DialogueNestedPagingExperimentViewController {
             return shown ? .shown : .retry
         }
 
+        // First full listen ever: the gesture coach, once. Its close brings us back here
+        // for the down-chevron tip, so the two never land at once.
+        if hasFinishedListeningThisVisit, sessionMode == .attempt,
+           FeatureTips.shouldAutoOpenGestureCoach, FeatureTips.isEligible(in: self) {
+            presentGestureCoach()
+            return .shown
+        }
+
         // Quiz / highlights unlocked: point at the down chevron. It springs in after
         // the listen finishes, so retry until it has settled.
         if pageCount > 1, manager.shouldShowTip(FeatureTips.pageDown) {
@@ -2804,6 +2812,15 @@ extension DialogueNestedPagingExperimentViewController {
             return shown ? .shown : .none
         }
         return .none
+    }
+
+    private func presentGestureCoach() {
+        FeatureTips.markGestureCoachSeen()
+        TipManager.shared.dismissAllActiveTips()
+        let coach = GestureCoachViewController.makeSheet { [weak self] in
+            self?.scheduleFeatureTipsForActivePage()
+        }
+        present(coach, animated: true)
     }
 
     /// Rough tip height (icon, title, two-line message, arrow) plus breathing room.

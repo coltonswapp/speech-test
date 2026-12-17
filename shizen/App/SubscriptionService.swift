@@ -244,7 +244,7 @@ enum SubscriptionService {
 
     private static func log(_ message: @autoclosure () -> String) {
         #if DEBUG
-        print("[Subscriptions] \(message())")
+        shizenLog("[Subscriptions] \(message())")
         #endif
     }
 }

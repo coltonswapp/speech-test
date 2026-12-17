@@ -181,7 +181,7 @@ enum FoundationModelContextualGloss {
         }
 
         let session = LanguageModelSession(model: model, instructions: instructionsText)
-        let options = GenerationOptions(sampling: .greedy)
+        let options = GenerationOptions(samplingMode: .greedy)
         let response = try await session.respond(
             to: Prompt(Self.prompt(for: request)),
             generating: FoundationModelContextualWordGloss.self,

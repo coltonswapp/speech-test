@@ -104,12 +104,12 @@ enum Analytics {
         guard !key.isEmpty else { return }
         #if DEBUG
         guard ProcessInfo.processInfo.environment["POSTHOG_DEBUG_SEND"] == "1" else {
-            print("[Analytics] DEBUG build: not sending (set POSTHOG_DEBUG_SEND=1 to send)")
+            shizenLog("[Analytics] DEBUG build: not sending (set POSTHOG_DEBUG_SEND=1 to send)")
             return
         }
         #endif
         let host = value(for: "POSTHOG_HOST")
-        let config = PostHogConfig(apiKey: key, host: host.isEmpty ? PostHogConfig.defaultHost : host)
+        let config = PostHogConfig(projectToken: key, host: host.isEmpty ? PostHogConfig.defaultHost : host)
         config.captureScreenViews = false
         config.captureApplicationLifecycleEvents = true
         config.captureElementInteractions = false
@@ -214,7 +214,7 @@ enum Analytics {
 
     private static func log(_ message: @autoclosure () -> String) {
         #if DEBUG
-        print("[Analytics] \(message())")
+        shizenLog("[Analytics] \(message())")
         #endif
     }
 }

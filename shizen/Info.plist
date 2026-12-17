@@ -25,11 +25,8 @@
 			</array>
 		</dict>
 	</array>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>SHIZEN_APP_STORE_ID</key>
 	<string></string>
 	<key>SHIZEN_CMS_BASE_URL</key>

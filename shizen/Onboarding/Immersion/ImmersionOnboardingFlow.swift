@@ -239,7 +239,8 @@ enum ImmersionContent {
     /// in the order they're shown. Picked for a first impression, so a pinned clip shows
     /// whatever its own rating or feed status. Curate in Studio, then pin here.
     static let pinnedTasteClipIDs: [Int: [String]] = [
-        5: ["short-qmdpnl--h6g", "short-hbmrd0bnrwm", "short-ioiz9ndpbzu"],
+        // The swipe-up demo plays the first; the rest stand in if it fails to load.
+        5: ["short-vws3dplpexo", "short-qmdpnl--h6g", "short-hbmrd0bnrwm"],
         4: ["short-l1jhsntdy8a", "short-u7q-4wbl-m4", "short-gvh7cqrjkrw"],
         3: ["short-qceplhbrqla", "short-qxxvzutbhrk", "short-wmdw-rrthhw"],
     ]
@@ -343,6 +344,8 @@ extension ImmersionContent {
         let scenario: DialogueScenarioCollection.Scenario
         /// The scene's own thumbnail, else its lesson's.
         let thumbnailURL: URL?
+        /// A thumbnail in the asset catalog, used instead of `thumbnailURL` (the bundled scene).
+        var thumbnailAssetName: String? = nil
     }
 
     /// Scenes the lessons screen shows.
@@ -382,11 +385,21 @@ extension ImmersionContent {
     /// Studio: Content → Dialogues → onboarding-sample → caught-in-the-rain.
     static let pinnedPreviewSceneID: String? = "onboarding-sample/caught-in-the-rain"
 
-    /// The single scene the swipe-up onboarding plays: the pinned scene, else (unpinned, or the
-    /// pin isn't published with audio) the first scene with published audio in the level's
-    /// lessons, in curriculum order. A level with no lessons yet borrows the nearest easier
-    /// level's. Nil when the server can't be reached.
+    /// The pinned scene ships with the app so the demo opens instantly, offline too:
+    /// `Resources/Dialogue/onboarding-sample.json` (the CMS export, `tokenSync` included),
+    /// its published audio at `Resources/Dialogue/Audio/onboarding-sample/caught-in-the-rain.m4a`,
+    /// and this thumbnail in `lesson-thumbnails`. Re-export all three if the scene is edited
+    /// in Studio; the bundled copy wins over the CMS.
+    static let pinnedPreviewSceneThumbnail = "onboarding-caught-in-the-rain"
+
+    /// The single scene the swipe-up onboarding plays: the bundled pinned scene, else the pinned
+    /// scene from the CMS, else (unpinned, or the pin isn't published with audio) the first
+    /// scene with published audio in the level's lessons, in curriculum order. A level with no
+    /// lessons yet borrows the nearest easier level's. Nil when none of that can be had.
     static func previewScene(level: Int) async -> PreviewScene? {
+        if let bundled = bundledPinnedPreviewScene() {
+            return bundled
+        }
         if let pinned = pinnedPreviewSceneID,
            let collectionID = pinned.split(separator: "/").first.map(String.init),
            let collection = await collection(id: collectionID),
@@ -415,6 +428,24 @@ extension ImmersionContent {
             }
         }
         return nil
+    }
+
+    /// The pinned scene from the app bundle, with its audio and thumbnail. Nil when it isn't
+    /// bundled (or its audio is missing).
+    private static func bundledPinnedPreviewScene() -> PreviewScene? {
+        guard let pinned = pinnedPreviewSceneID,
+              let collectionID = pinned.split(separator: "/").first.map(String.init),
+              let collection = DialogueScenarioCollectionCatalog.bundledCollection(id: collectionID),
+              let scenario = collection.scenarios.first(where: { $0.id == pinned }),
+              let audioKey = scenario.example.audioKey,
+              GrammarAudioCatalog.bundledURL(for: audioKey) != nil
+        else { return nil }
+        return PreviewScene(
+            lessonTitle: collection.title,
+            scenario: scenario,
+            thumbnailURL: collection.thumbnailURL(for: scenario),
+            thumbnailAssetName: UIImage(named: pinnedPreviewSceneThumbnail) != nil ? pinnedPreviewSceneThumbnail : nil
+        )
     }
 
     /// The plan's real lessons: the first unit with lessons at the level, its first few lessons

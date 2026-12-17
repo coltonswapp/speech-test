@@ -228,7 +228,7 @@ final class DictionaryFlagStore {
             )
             try encoder.encode(flags).write(to: fileURL, options: .atomic)
         } catch {
-            print("DictionaryFlagStore: save failed: \(error)")
+            shizenLog("DictionaryFlagStore: save failed: \(error)")
         }
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }

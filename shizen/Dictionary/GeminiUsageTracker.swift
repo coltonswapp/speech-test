@@ -212,7 +212,7 @@ final class GeminiUsageTracker {
             candidatesTokens: usage.candidatesTokenCount ?? 0,
             totalTokens: usage.totalTokenCount ?? 0
         )
-        print("[GeminiUsageTracker] recording \(feature.rawValue)/\(model): \(record.promptTokens) prompt + \(record.candidatesTokens) candidates = \(record.totalTokens) total tokens")
+        shizenLog("[GeminiUsageTracker] recording \(feature.rawValue)/\(model): \(record.promptTokens) prompt + \(record.candidatesTokens) candidates = \(record.totalTokens) total tokens")
         queue.async { [weak self] in
             self?.appendAndRotate(record)
         }

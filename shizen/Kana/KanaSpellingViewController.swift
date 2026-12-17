@@ -400,7 +400,7 @@ class KanaSpellingViewController: LessonStepViewController, UIGestureRecognizerD
     private var pendingReturnRemovalIndices: Set<Int> = []
 
     private func logAnimation(_ message: String) {
-        print("[KanaSpelling] \(message)")
+        shizenLog("[KanaSpelling] \(message)")
     }
 
     init(

@@ -209,7 +209,7 @@ enum GeminiGrammarUsage {
             throw GeminiTokenLookupError.unavailable(unavailabilityMessage)
         }
 
-        print("[GeminiGrammarUsage] explaining \"\(pattern)\" via gateway")
+        shizenLog("[GeminiGrammarUsage] explaining \"\(pattern)\" via gateway")
         let response = try await LLMGatewayClient.postGenerate(
             "v1/generate",
             body: GatewayRequest(

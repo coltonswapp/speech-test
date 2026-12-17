@@ -321,7 +321,7 @@ struct HybridContextualGlossProvider: ContextualGlossProviding {
             do {
                 return try await FoundationModelContextualGloss.explain(request.asFoundationModelRequest).asContextualGlossResult
             } catch {
-                print("[HybridContextualGlossProvider] on-device gloss failed (\(error)); falling back to Gemini")
+                shizenLog("[HybridContextualGlossProvider] on-device gloss failed (\(error)); falling back to Gemini")
             }
         }
         return try await GeminiContextualGloss.explain(request.asGeminiRequest).asContextualGlossResult

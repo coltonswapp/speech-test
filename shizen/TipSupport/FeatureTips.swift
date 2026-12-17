@@ -37,6 +37,26 @@ enum FeatureTips {
     /// Opens of sentence scrub before the multi-select tip can show (on the 3rd open).
     private static let multiSelectMinimumVisits = 3
 
+    // MARK: Gesture coach
+
+    /// The coach opens on its own once, after the first full listen of a lesson. Closing it
+    /// early still counts. Kept with the tips so "Reset tips" brings it back too.
+    private static let gestureCoachID = "feature.lesson.gestureCoach"
+
+    static var shouldAutoOpenGestureCoach: Bool {
+        !TipManager.shared.hasSeen(id: gestureCoachID)
+    }
+
+    static func markGestureCoachSeen() {
+        TipManager.shared.markSeen(id: gestureCoachID)
+    }
+
+    /// The learner did this gesture in the coach, so its reminder tip isn't needed.
+    /// Steps they skipped keep their tip as a later reminder.
+    static func markLearned(_ tip: TipModel) {
+        TipManager.shared.markSeen(id: tip.id)
+    }
+
     /// Registers display rules once. Call before checking or showing a tip.
     static func registerRules() { _ = rulesRegistered }
 

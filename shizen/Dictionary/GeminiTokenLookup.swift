@@ -67,7 +67,7 @@ enum GeminiCommonUses {
         }
 
         let hint = request.dictionaryGloss?.trimmingCharacters(in: .whitespacesAndNewlines)
-        print("[GeminiCommonUses] explaining \"\(surface)\" in \"\(sentence)\" via gateway")
+        shizenLog("[GeminiCommonUses] explaining \"\(surface)\" in \"\(sentence)\" via gateway")
         let response = try await LLMGatewayClient.postGenerate(
             "v1/generate",
             body: GatewayRequest(
@@ -250,7 +250,7 @@ enum GeminiSpanBreakdown {
             throw GeminiTokenLookupError.unavailable(unavailabilityMessage)
         }
 
-        print("[GeminiSpanBreakdown] explaining \"\(surface)\" in \"\(sentence)\" via gateway")
+        shizenLog("[GeminiSpanBreakdown] explaining \"\(surface)\" in \"\(sentence)\" via gateway")
         let response = try await LLMGatewayClient.postGenerate(
             "v1/generate",
             body: SpanGatewayRequest(feature: "span_breakdown", sentence: sentence, surface: surface),
@@ -430,7 +430,7 @@ enum GeminiSpanGloss {
             throw GeminiTokenLookupError.unavailable(unavailabilityMessage)
         }
 
-        print("[GeminiSpanGloss] explaining \"\(surface)\" in \"\(sentence)\" via gateway")
+        shizenLog("[GeminiSpanGloss] explaining \"\(surface)\" in \"\(sentence)\" via gateway")
         let response = try await LLMGatewayClient.postGenerate(
             "v1/generate",
             body: SpanGatewayRequest(feature: "span_gloss", sentence: sentence, surface: surface),

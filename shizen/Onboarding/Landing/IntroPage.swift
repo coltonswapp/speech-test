@@ -22,9 +22,10 @@ struct IntroPage: View {
     var onAppleSignIn: () -> Void
     var onLogin: () -> Void
     var onSignUp: () -> Void
+    var onEmailSignIn: () -> Void
     var revealsAuthOnGetStarted: Bool
-    /// The production splash: Apple and Google only, no separate Sign up button. Google stays
-    /// so accounts created with it can still sign back in.
+    /// The production splash: Apple, Google, and a small link for existing email accounts, with no
+    /// separate Sign up button. Google stays so accounts created with it can still sign back in.
     var hidesSignUp: Bool
 
     init(
@@ -32,6 +33,7 @@ struct IntroPage: View {
         onAppleSignIn: @escaping () -> Void = {},
         onLogin: @escaping () -> Void = {},
         onSignUp: @escaping () -> Void = {},
+        onEmailSignIn: @escaping () -> Void = {},
         revealsAuthOnGetStarted: Bool = true,
         hidesSignUp: Bool = false
     ) {
@@ -39,6 +41,7 @@ struct IntroPage: View {
         self.onAppleSignIn = onAppleSignIn
         self.onLogin = onLogin
         self.onSignUp = onSignUp
+        self.onEmailSignIn = onEmailSignIn
         self.revealsAuthOnGetStarted = revealsAuthOnGetStarted
         self.hidesSignUp = hidesSignUp
     }
@@ -179,6 +182,17 @@ struct IntroPage: View {
                                                 .stroke(.white.opacity(0.4), lineWidth: 1.5)
                                         )
                                 }
+                            }
+
+                            Button {
+                                onEmailSignIn()
+                            } label: {
+                                Text("Sign in with email")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                    .frame(minHeight: 44)
+                                    .padding(.horizontal, 16)
+                                    .contentShape(.rect)
                             }
                         }
                         .frame(maxWidth: columnMaxWidth)

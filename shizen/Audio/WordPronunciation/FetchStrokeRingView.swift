@@ -25,18 +25,18 @@ struct FetchStrokeRingStyle: Codable, Equatable {
     }
 
     /// Seconds a full circle would take; the draw and the close share this speed.
-    var fullCircleDuration: Double = 0.4
+    var fullCircleDuration: Double = 0.5
     /// Where the ring waits while the fetch is still running (0–1).
-    var holdFraction: Double = 0.8
+    var holdFraction: Double = 0.9
     /// Fetches that finish sooner than this never show the ring.
     var appearDelay: Double = 0
-    var fadeDuration: Double = 0.15
+    var fadeDuration: Double = 0.44
     /// Multiplies each button's own line width.
-    var lineWidthScale: Double = 1
-    var drawCurve: Curve = .linear
-    var closeCurve: Curve = .linear
+    var lineWidthScale: Double = 1.4
+    var drawCurve: Curve = .easeInOut
+    var closeCurve: Curve = .easeInOut
     /// Breathes the ring's opacity while it waits at the hold point.
-    var holdPulse = false
+    var holdPulse = true
 
     static let standard = FetchStrokeRingStyle()
 

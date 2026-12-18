@@ -1,0 +1,100 @@
+# Plan: let coding agents run Shizen clip processing
+
+Status: revised 2026-12-18, ready to build on `claude/stoic-brahmagupta-8sesvr` off `origin/main` `3da79ef`. This replaces the first draft (based on `729f1d3`). Nothing that changed between those commits touches the clip pipeline.
+
+## Goal
+
+Claude Code or Codex, running on leftover plan quota, does the text steps of clip processing that Gemini does today: tokenize, translate, level, tag, and the feed verdict. The server stays the only thing that writes clips. Speech-to-text (Gemini 3.1 Pro) and alignment (MMS_FA on Modal) stay on the server.
+
+Analogy: the agent is a contractor working from a work order (the exact prompt the server builds). The server is the inspector and the only one with keys to the building (R2 and Postgres).
+
+## What changed from the first draft
+
+1. **Check quality first, build afterwards.** The offline test (Phase 2) runs before any endpoint, lease or CLI. If agents tokenize worse than Gemini Flash, we stop there.
+2. **Tokenize fallbacks are a protocol, not a server step.** `tokenizeJapaneseLine` retries with a different prompt (`buildTokenizePrompt(text, true)`). Then `tokenizeClipLine` (`pipeline.ts:46`) asks Gemini again on clause-sized chunks before the plain word split. The server can't do those without paying for Gemini, so a 422 reply walks the agent through them (below).
+3. **Conditional writes instead of a lease table.** `writeClipDraft` overwrites whole drafts, and the existing step routes hold a draft for up to 300 s before writing it back. An `input_hash` check only stops agents overwriting others. An ETag `If-Match` write on R2 stops every writer overwriting every other. The MVP has no `clip_step_lease` table: `clipMissingSteps` plus the hash already tell a driver what is left.
+4. **Batching is an experiment, not an assumption.** "One request per line" exists because Gemini splits lines differently when it sees its neighbours. An agent answering 10 lines in one turn sees them too. Phase 2 measures both formats.
+5. **`promptVersion` is required** in every packet and submit from day one.
+6. **One `drive` command** runs a clip (or N queued clips) end to end. That is the command anyone will actually use.
+
+## Steps and who runs them
+
+| Step | Runs on | Notes |
+|---|---|---|
+| fetch audio, video-info | local machine / server, as today | yt-dlp, ffmpeg, oEmbed |
+| transcribe | server, Gemini 3.1 Pro | quality-critical; agents can't do audio |
+| **tokenize** | agent (Stage A) | per-line JSON, strict validator, fallback protocol |
+| **translate** | agent (Stage A) | keyed by line number |
+| align | server | after tokenize commits |
+| **level** | agent (Stage B) | server applies the ≥9 chars/s → N3 floor |
+| **tag** | agent (Stage B) | closed vocabulary; server measures pace |
+| **feed** | server rules, then agent (Stage B) | agent verdict only when the rules pass |
+
+Stage A needs a transcript. Stage B needs alignment and translation.
+
+## Phases
+
+### Phase 0: prep (done in this commit)
+This plan, the branch, deps installed.
+
+### Phase 1: shared modules, no behaviour change (one PR)
+- Move the prompt builders and answer parsing out of `server-only` modules into pure ones, with identical text:
+  - `translate.ts` `buildPrompt` → `lib/experiments/clips/prompts/translate.ts`
+  - `level.ts` `buildPrompt` → `prompts/level.ts`
+  - `feed-review.ts` `buildPrompt` → `prompts/feed.ts`
+  - Each exports `PROMPT_VERSION`, the builder, and a Zod parser for the answer.
+- Move `basicWordSplit`, `clauseChunks` use and the `JAPANESE_CHAR` check from `pipeline.ts` into `lib/experiments/clips/tokenize-fallback.ts` (pure). `tokenizeClipLine` keeps calling Gemini as before.
+- Snapshot tests (`node:test`, like the existing `*.test.ts`) pin each prompt for a fixed draft, so a moved prompt can't drift.
+- `writeClipDraft(draft, { ifMatch?: string })` and `readClipDraftWithEtag(id)` in `store.ts`, with R2 `PutObject` `IfMatch`. 412 becomes a `ClipConflictError`. Existing callers pass nothing and behave as today. Before relying on it, check R2 honours `If-Match` on `PutObject` against the real bucket.
+- Check: `pnpm lint`, `node --test` with tsx, `next build` typecheck.
+
+### Phase 2: offline qualification (scripts only, read-only on prod data)
+- `pnpm clip:agent-export --clips N --out ./agent-eval`: for N listed clips already processed by Gemini, writes per clip:
+  - `tokenize.lines.json` (one prompt per line) and `tokenize.batch.prompt.txt` (instructions once plus a numbered list)
+  - `translate.prompt.txt`, `level.prompt.txt`, `tag.prompt.txt`, `feed.prompt.txt`
+  - `expected.json` with the stored Gemini results and any manual values (hand-fixed tokens, manual level, tags, feed)
+- The agent (Claude Code, then Codex) answers into `./agent-eval/<clip>/<agent>/<step>.json` following a short `README.md` the export writes.
+- Score:
+  - tokenize: extend `clip-tokenize-compare.ts` with a `file:<dir>` candidate, giving ok/retry/failed rate, agreement with current tokens and with hand fixes, for per-line and batched answers separately.
+  - level, tag, feed: `pnpm clip:agent-score` compares with stored and manual values.
+  - translate: spot-check 10 clips side by side.
+- **Gate, per step and per agent:**
+  - tokenize: ok-rate and agreement with hand fixes at least as good as Flash 3.8's run-to-run agreement.
+  - level: within ±1 of the editor's rating as often as Gemini.
+  - feed: agreement with manual decisions at least Gemini's.
+  - tag, translate: no regressions found by spot-check.
+- Needs `.env.local` (R2 and DB read). Run it on Colton's Mac or the box, or give this environment read-only credentials.
+
+### Phase 3: endpoints, only for steps that pass (shadow mode)
+All under `/api/experiments/clip-agent/`, with the existing named agent tokens.
+- `GET packets?stage=A|B&count=5[&clip=id]`: clips whose missing steps include agent steps. Returns per clip `{ clipId, stage, inputHash, promptVersion, steps: [{ step, prompts, input, outputShape }] }`.
+  - Stage A hash: line texts. Stage B hash: line texts, tokens, `en`, timings, title, channel and duration (everything the level, tag and feed prompts read).
+- `POST clips/:id/agent-step` `{ step, inputHash, promptVersion, agent, agentModel, output }`:
+  1. Zod-parse the output, then run the step's validator. A failure gives 422 with per-line errors.
+  2. Read the draft and its ETag. Check the hash, the "already done" state (or `overwrite`), and manual locks (`difficulty.source === "manual"`, `tags.manual`, `feed.manual`). A failure gives 409 `{ reason }`.
+  3. Apply only that step's fields, with the same side effects as the existing route (tokenize clears `alignment` and line `score`).
+  4. Set provenance `model: "agent:<agent>/<agentModel>"` and add a `usage[]` run with `calls: 0` and zero tokens.
+  5. Write with `If-Match`. On 412, retry from step 2 up to 3 times, then return 409 `stale`.
+- **Tokenize fallback protocol** (per failed line in the 422):
+  1. First failure: `{ line, retryPrompt }` built with `buildTokenizePrompt(text, true)`.
+  2. Second failure: `{ line, chunks: [{ index, text, prompt }] }`; the agent answers per chunk.
+  3. A chunk that still fails, or `{ line, giveUp: true }`: the server uses `basicWordSplit` and sets `basicSplit: true`, exactly as `tokenizeClipLine` does.
+  4. Lines with no Japanese are rejected with the existing message.
+- **Shadow mode:** unless the step is in `CLIP_AGENT_WRITE_STEPS`, step 5 writes the result to `experiments/clip-agent-shadow/<id>/<step>.json` and leaves the draft alone.
+
+### Phase 4: CLI and agent instructions
+- `pnpm clip:agent drive --agent claude-code --model <m> [--clip id | --queue 5]`: fetch, video-info and transcribe through the existing routes, then the Stage A packet, then align, then the Stage B packet. It writes prompt files for the agent, waits for the answer files, submits, and handles 422 and 409.
+- Plus `packets`, `submit`, `status` subcommands.
+- `docs/clip-agent-processing.md`: answer with JSON only in the given shape, never edit prompts, on 422 redo only the listed lines, on 409 move on, no `patch_clip`, no deletes.
+
+### Phase 5: turn on writes, overnight runs
+Set `CLIP_AGENT_WRITE_STEPS` to the steps that passed. Watch the clip report: agent steps show $0 Gemini.
+
+### Phase 6: harden
+- Move the existing step routes to read-with-ETag and conditional write, so a Studio edit can't overwrite an agent commit (or the reverse).
+- Editor "agent working" hint (optional), MCP tools `get_clip_packets` / `submit_clip_step`, Gemini fallback after repeated 422s, quality by provenance.
+
+## Open questions
+- **Plan terms:** check that unattended batch use of the Claude and Codex subscriptions is allowed before Phase 5.
+- **Who runs Phase 2:** this environment has no `.env.local`. Either run the export on Colton's machine and hand over the folder, or add read-only R2 and DB credentials here.
+- **Tokenize line cache:** don't write agent tokens to `tokenize:v2:*` until agents pass Phase 2, because dialogue tokenization shares that cache.

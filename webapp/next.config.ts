@@ -10,7 +10,11 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
-  serverExternalPackages: ["@ffmpeg-installer/ffmpeg"],
+  serverExternalPackages: ["@ffmpeg-installer/ffmpeg", "kuromoji"],
+  // kuromoji loads its IPADIC files from disk at runtime.
+  outputFileTracingIncludes: {
+    "/api/site/scenes": ["./node_modules/kuromoji/dict/**/*"],
+  },
 };
 
 export default nextConfig;

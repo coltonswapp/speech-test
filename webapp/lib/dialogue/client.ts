@@ -148,6 +148,16 @@ export type DialogueScenario = {
   publishedAmbienceHash: string | null;
   /** Original Claude `.md` brief (Studio-only; never exported to the app). */
   sourceScript: string | null;
+  /** shizenapp.com free scene export (GET /api/site/scenes). */
+  webFree: boolean;
+  webFreeFrom: string | null;
+  webFreeUntil: string | null;
+  webPlace: string | null;
+  webSituation: string | null;
+  tokenGlosses: Record<
+    string,
+    { surface: string; reading?: string; base?: string; pos?: string; meaning?: string }
+  > | null;
   updatedAt: string;
 };
 

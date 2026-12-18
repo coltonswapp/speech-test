@@ -19,6 +19,7 @@
     "db:pattern-description-apply": "dotenv -e .env.local -- tsx scripts/pattern-description-apply.ts",
     "db:cleanup-scenario-links": "dotenv -e .env.local -- tsx scripts/cleanup-scenario-links.ts",
     "db:migrate-thumbnails": "dotenv -e .env.local -- tsx scripts/migrate-thumbnails.ts",
+    "db:load-jmdict": "dotenv -e .env.local -- tsx scripts/load-jmdict.ts",
     "db:seed-voice-previews": "dotenv -e .env.local -- tsx scripts/seed-voice-previews.ts",
     "clip:fetch": "node public/clip-fetch.mjs",
     "clip:queue-seed": "dotenv -e .env.local -- tsx scripts/clip-queue-seed.ts",
@@ -31,6 +32,7 @@
     "clip:video-info": "dotenv -e .env.local -- tsx scripts/clip-video-info.ts",
     "clip:tokenize-compare": "dotenv -e .env.local -- tsx scripts/clip-tokenize-compare.ts",
     "eval:token-sync": "dotenv -e .env.local -- tsx scripts/eval-token-sync.ts",
+    "site:scenes-preview": "dotenv -e .env.local -- tsx --conditions=react-server scripts/site-scenes-preview.ts",
     "tts:voice-catalog": "dotenv -e .env.local -- tsx scripts/generate-gemini-voice-catalog.ts"
   },
   "dependencies": {
@@ -48,6 +50,7 @@
     "firebase-admin": "^14.5.0",
     "jose": "^6.2.3",
     "jszip": "^3.10.1",
+    "kuromoji": "0.1.2",
     "lucide-react": "^1.24.0",
     "modern-screenshot": "^4.6.8",
     "next": "16.2.10",
@@ -70,6 +73,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/kuromoji": "^0.1.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

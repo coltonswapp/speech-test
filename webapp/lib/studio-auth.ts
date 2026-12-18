@@ -8,6 +8,9 @@ export function isPublicPath(pathname: string): boolean {
     pathname.startsWith("/api/logout") ||
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/api/public/") ||
+    // Each /api/site route calls requireSiteExportAccess
+    // (lib/site-scenes/auth.ts): SITE_EXPORT_TOKEN only.
+    pathname.startsWith("/api/site/") ||
     pathname.startsWith("/hooks/") ||
     // The clip audio script (public/clip-fetch.mjs), fetched by curl with no
     // session. It holds no secrets; its access is the token in the command.

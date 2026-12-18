@@ -175,6 +175,7 @@ final class SettingsViewController: UIViewController {
         case whatsNew
         case gestureCoach
         case verticalOnboarding
+        case japaneseTTS
 
         var title: String {
             switch self {
@@ -183,6 +184,7 @@ final class SettingsViewController: UIViewController {
             case .immersionV2: return "Immersion-first onboarding v2"
             case .verticalOnboarding: return "Immersion · Swipe-up methods"
             case .textToSpeech: return "Text to Speech"
+            case .japaneseTTS: return "Japanese TTS"
             case .kanaLearningFlow: return "Kana learning flow"
             case .kanaProgressPath: return "Kana progress path"
             case .kanaProgressGrid: return "Kana progress grid"
@@ -239,6 +241,7 @@ final class SettingsViewController: UIViewController {
             case .immersionV2: return "Your why · hear it in context · stories + clips · a year of listening"
             case .verticalOnboarding: return "Your goal · scroll down to a story · scroll down to a clip · promise + reminder"
             case .textToSpeech: return "Stream OpenAI TTS · sentence chunks · lyrics"
+            case .japaneseTTS: return "Chirp voices · dictionary playback · latency and cost"
             case .kanaLearningFlow: return "Progress tiles · hiragana & katakana lessons · SRS"
             case .kanaProgressPath: return "Row-by-row hiragana lessons · SRS · chart"
             case .kanaProgressGrid: return "Hiragana & katakana heatmaps · 92 squares · size slider"
@@ -295,6 +298,7 @@ final class SettingsViewController: UIViewController {
             case .immersionV2: return "heart.text.square"
             case .verticalOnboarding: return "arrow.up.square"
             case .textToSpeech: return "waveform"
+            case .japaneseTTS: return "speaker.wave.2"
             case .kanaLearningFlow: return "square.grid.2x2"
             case .kanaProgressPath: return "point.topleft.down.curvedto.point.bottomright.up"
             case .kanaProgressGrid: return "square.grid.3x3.fill"
@@ -961,6 +965,7 @@ final class SettingsViewController: UIViewController {
         case .playground:
             pushDetailList(title: link.title) { [weak self] in
                 self?.debugItems([
+                    .japaneseTTS,
                     .gestureCoach,
                     .whatsNew,
                     .onboarding,
@@ -1474,6 +1479,10 @@ final class SettingsViewController: UIViewController {
                 MultiSelectHighlightExperimentViewController(),
                 animated: true
             )
+        case .japaneseTTS:
+            #if DEBUG
+            navigationController?.pushViewController(JapaneseTTSPlaygroundViewController(), animated: true)
+            #endif
         case .mascot:
             navigationController?.pushViewController(
                 MascotPlaygroundViewController(),

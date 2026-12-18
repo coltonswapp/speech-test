@@ -19,6 +19,8 @@ final class WordUtteranceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     /// speakers eagerly (sentence scrub builds three of them via nested views).
     private var loadedSynthesizer: AVSpeechSynthesizer?
     private var finishHandler: (() -> Void)?
+    private var startHandler: (() -> Void)?
+    private var activeUtterance: AVSpeechUtterance?
 
     private var synthesizer: AVSpeechSynthesizer {
         if let loadedSynthesizer { return loadedSynthesizer }
@@ -96,6 +98,8 @@ final class WordUtteranceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     func speak(
         _ text: String,
         languageIdentifier: String = "ja-JP",
+        voice: AVSpeechSynthesisVoice? = nil,
+        onStarted: (() -> Void)? = nil,
         onFinished: (() -> Void)? = nil
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,8 +112,11 @@ final class WordUtteranceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             guard let self else { return }
 
             finishHandler = nil
+            startHandler = nil
+            activeUtterance = nil
             stopImmediately()
             finishHandler = onFinished
+            startHandler = onStarted
 
             do {
                 try PlaybackAudioSession.activateForPlayback()
@@ -118,9 +125,10 @@ final class WordUtteranceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             }
 
             let utterance = AVSpeechUtterance(string: trimmed)
-            utterance.voice = Self.resolvedVoice(identifier: languageIdentifier)
+            utterance.voice = voice ?? Self.resolvedVoice(identifier: languageIdentifier)
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
+            activeUtterance = utterance
             synthesizer.speak(utterance)
         }
     }
@@ -128,13 +136,26 @@ final class WordUtteranceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     func stop() {
         performOnMain { [weak self] in
             self?.finishHandler = nil
+            self?.startHandler = nil
+            self?.activeUtterance = nil
             self?.stopImmediately()
+        }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        performOnMain { [weak self] in
+            guard let self, self.activeUtterance === utterance else { return }
+            let handler = self.startHandler
+            self.startHandler = nil
+            handler?()
         }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         performOnMain { [weak self] in
-            guard let self else { return }
+            guard let self, self.activeUtterance === utterance else { return }
+            self.activeUtterance = nil
+            self.startHandler = nil
             let handler = self.finishHandler
             self.finishHandler = nil
             handler?()

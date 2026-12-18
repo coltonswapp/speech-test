@@ -51,6 +51,8 @@ describe("buildAgentPacket / agentExpected", () => {
     assert.ok(packet.tokenizeBatchPrompt?.includes("[0] 今日は暑い"));
     assert.ok(packet.translatePrompt.includes("[1] OK"));
     assert.ok(packet.levelPrompt.includes("Pace:"));
+    // The tag vocabulary only reaches Gemini through its response schema.
+    assert.ok(packet.tagPrompt.includes('"daily-life"'));
     // 4 s is under the feed's minimum length, so no verdict is asked for.
     assert.equal(packet.feedPrompt, null);
     assert.equal(buildAgentPacket(draft, { tokenize: false }).tokenizeLines.length, 0);
@@ -59,7 +61,7 @@ describe("buildAgentPacket / agentExpected", () => {
   it("keeps what is scored against out of the packet", () => {
     const text = JSON.stringify(buildAgentPacket(draft, { tokenize: true }));
     // Stored readings, level source and tags; the prompts' own examples use きょう.
-    for (const leak of ["あつい", "manual", "jlptLevel", "monologue\"", "gemini"]) {
+    for (const leak of ["あつい", "manual", "\"jlptLevel\": 5", "gemini"]) {
       assert.ok(!text.includes(leak), leak);
     }
   });

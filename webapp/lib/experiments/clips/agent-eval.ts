@@ -12,15 +12,22 @@ import {
 import { tokensWithReadings, type RawToken } from "@/lib/dialogue/token-readings";
 import { JAPANESE_CHAR } from "@/lib/experiments/clips/fallback-tokens";
 import { clipFeedRules } from "@/lib/experiments/clips/feed";
-import { buildFeedPrompt, FEED_PROMPT_VERSION, feedAnswerSchema } from "@/lib/experiments/clips/prompts/feed";
+import {
+  buildFeedPrompt,
+  FEED_GEMINI_SCHEMA,
+  FEED_PROMPT_VERSION,
+  feedAnswerSchema,
+} from "@/lib/experiments/clips/prompts/feed";
 import {
   applyLevelPaceFloor,
   buildLevelPrompt,
+  LEVEL_GEMINI_SCHEMA,
   LEVEL_PROMPT_VERSION,
   levelAnswerSchema,
 } from "@/lib/experiments/clips/prompts/level";
 import {
   buildTranslatePrompt,
+  TRANSLATE_GEMINI_SCHEMA,
   TRANSLATE_PROMPT_VERSION,
   translateAnswerSchema,
   translationsByLine,
@@ -28,6 +35,7 @@ import {
 import {
   buildClipTagPrompt,
   CLIP_TAG_PROMPT_VERSION,
+  CLIP_TAGS_GEMINI_SCHEMA,
   clipSpeechPace,
   clipTagInput,
   parseClipTagAnswer,
@@ -48,6 +56,18 @@ export const AGENT_EVAL_PROMPT_VERSIONS = {
 };
 
 type Tok = { text: string; reading?: string };
+
+/**
+ * Gemini gets each prompt plus a responseSchema, and some prompts rely on it:
+ * the tag prompt never lists its vocabulary, the schema's enums do. An agent
+ * gets the same schema as text after the prompt.
+ */
+export function withAnswerSchema(prompt: string, schema: object): string {
+  return `${prompt}
+
+Answer with JSON only, matching this JSON schema. Where it lists "enum" values, those are the only values allowed.
+${JSON.stringify(schema, null, 2)}`;
+}
 
 /** What the agent is given for one clip. Holds nothing it is scored against. */
 export type AgentPacket = {
@@ -113,10 +133,10 @@ export function buildAgentPacket(draft: ClipDraft, options: { tokenize: boolean 
     tokenizeLines,
     tokenizeBatchPrompt:
       tokenizeLines.length > 0 ? buildTokenizeBatchPrompt(tokenizeLines.map((l) => l.text)) : null,
-    translatePrompt: buildTranslatePrompt(texts, texts.map((_, i) => i)),
-    levelPrompt: buildLevelPrompt(texts, pace),
-    tagPrompt: buildClipTagPrompt(clipTagInput(draft)),
-    feedPrompt: rulesPass ? buildFeedPrompt(draft) : null,
+    translatePrompt: withAnswerSchema(buildTranslatePrompt(texts, texts.map((_, i) => i)), TRANSLATE_GEMINI_SCHEMA),
+    levelPrompt: withAnswerSchema(buildLevelPrompt(texts, pace), LEVEL_GEMINI_SCHEMA),
+    tagPrompt: withAnswerSchema(buildClipTagPrompt(clipTagInput(draft)), CLIP_TAGS_GEMINI_SCHEMA),
+    feedPrompt: rulesPass ? withAnswerSchema(buildFeedPrompt(draft), FEED_GEMINI_SCHEMA) : null,
   };
 }
 

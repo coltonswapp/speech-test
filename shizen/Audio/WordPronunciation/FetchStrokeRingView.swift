@@ -3,21 +3,24 @@
 //  shizen
 //
 //  A thin ring traced around a round button while its audio downloads. It draws
-//  in a flat 200 ms; if the fetch is still running it holds there, full, until the
-//  fetch ends, then fades. A fetch that ends early still lets the draw finish so the
-//  ring never flickers.
+//  at a flat speed but stops 80% of the way round and waits there, so a full
+//  circle always means "done". When the fetch ends it closes from wherever it is
+//  at the same speed, then fades.
 //
 
 import UIKit
 
 final class FetchStrokeRingView: UIView {
-    static let drawDuration: CFTimeInterval = 0.2
+    /// Time a full circle would take; every segment moves at this one speed.
+    static let fullCircleDuration: CFTimeInterval = 0.4
+    /// Where the ring waits while the fetch is still running.
+    static let holdFraction: CGFloat = 0.8
     private static let fadeDuration: TimeInterval = 0.15
 
     private let ring = CAShapeLayer()
     private let color: UIColor
     private let lineWidth: CGFloat
-    private var drawStartedAt: CFTimeInterval?
+    private var isActive = false
     private var generation = 0
 
     init(color: UIColor, lineWidth: CGFloat = 2.5) {
@@ -70,30 +73,50 @@ final class FetchStrokeRingView: UIView {
 
     func begin() {
         generation += 1
+        isActive = true
         layer.removeAllAnimations()
         alpha = 1
-        drawStartedAt = CACurrentMediaTime()
-        ring.removeAnimation(forKey: "draw")
+        ring.removeAllAnimations()
+        setStrokeEnd(Self.holdFraction)
         guard !UIAccessibility.isReduceMotionEnabled else { return }
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = 0
-        draw.toValue = 1
-        draw.duration = Self.drawDuration
+        draw.toValue = Self.holdFraction
+        draw.duration = Self.fullCircleDuration * Double(Self.holdFraction)
         draw.timingFunction = CAMediaTimingFunction(name: .linear)
         ring.add(draw, forKey: "draw")
     }
 
     func end() {
-        guard let startedAt = drawStartedAt else { return }
-        drawStartedAt = nil
-        let remaining = max(0, Self.drawDuration - (CACurrentMediaTime() - startedAt))
+        guard isActive else { return }
+        isActive = false
         let expected = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
+        let current = CGFloat(ring.presentation()?.strokeEnd ?? Self.holdFraction)
+        ring.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.generation == expected else { return }
             UIView.animate(withDuration: Self.fadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                 self.alpha = 0
             }
         }
+        setStrokeEnd(1)
+        if !UIAccessibility.isReduceMotionEnabled {
+            let close = CABasicAnimation(keyPath: "strokeEnd")
+            close.fromValue = current
+            close.toValue = 1
+            close.duration = Self.fullCircleDuration * Double(1 - current)
+            close.timingFunction = CAMediaTimingFunction(name: .linear)
+            ring.add(close, forKey: "close")
+        }
+        CATransaction.commit()
+    }
+
+    private func setStrokeEnd(_ value: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.strokeEnd = value
+        CATransaction.commit()
     }
 
     private func updateColor() {

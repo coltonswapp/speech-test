@@ -1,0 +1,26 @@
+Tag this Japanese video clip for a catalog that language learners browse and filter.
+
+The clip is a short excerpt (usually under a minute) of a YouTube video. The title, channel and hashtags describe the whole video and are often clickbait or SEO filler; use them as hints, and let the transcript decide.
+
+Fields:
+- format (one): what kind of video this is. The channel and title are usually right about this, since a short transcript often can't tell a drama from a skit.
+  anime: animated. drama: scripted scenes with actors (TV, film, short dramas). comedy-skit: comedy sketches, コント, あるある. variety: TV variety, talk, panel or reality shows. vlog: someone filming their own day, trip or meal. streamer: game streams, VTuber or streamer clips (切り抜き). explainer: trivia, news, commentary or reviews spoken to camera. how-to: recipes, tutorials, life hacks. interview: interviews, podcasts, street interviews. learner: made to teach Japanese. other: none of these.
+- topics (0 to 3, most important first): what the clip itself talks about, judged from the transcript. Only tag a topic the clip spends real time on; a passing mention is not a topic. A title hashtag the transcript doesn't bear out is not a topic. Use daily-life only for ordinary routines with no stronger topic. Empty is fine.
+- register: the dominant speech style. casual: plain forms between friends or family. polite: mostly です/ます. keigo: honorific or humble language throughout (service, business, formal TV).
+- speakers: monologue (one person talking, to camera or themselves), dialogue (two people), group (three or more), narration (a voice-over describing or explaining).
+- dialect: standard (Tokyo / standard Japanese), kansai (Osaka, Kyoto, Kobe speech: や, へん, ねん, めっちゃ as a pattern), other (another regional dialect, clearly marked).
+- series: the anime, show or franchise the clip comes from, in its usual Japanese name, if the title or channel names one. Omit otherwise.
+- suggested: values the lists above lack that would describe this clip clearly better, as "facet:value" in lowercase English with hyphens (e.g. "topic:cars", "format:music-video"). Facets: format, topic, register, speakers, dialect. Usually empty; only suggest when no listed value fits well.
+- reason: one short English sentence on what decided format and topics.
+
+Video title: Feeding the deer in Nara #vlog #奈良
+Channel: Shun's Walks
+Title hashtags: vlog, 奈良
+
+Transcript (Japanese, English in brackets):
+えー、今日は奈良に来てます
+  (Um, today I'm in Nara.)
+見て、鹿がいっぱい！
+
+Notes on the clip:
+- Nara Park is famous for its deer.

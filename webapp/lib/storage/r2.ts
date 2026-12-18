@@ -36,19 +36,70 @@ function getBucket(): string {
   return requiredEnv("R2_BUCKET_NAME");
 }
 
+/** A conditional write lost: the object changed (or appeared) since it was read. */
+export class PreconditionFailedError extends Error {
+  constructor(readonly key: string) {
+    super(`${key} changed since it was read`);
+    this.name = "PreconditionFailedError";
+  }
+}
+
+function httpStatus(error: unknown): number | undefined {
+  return (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+}
+
+/**
+ * Writes the object. With `ifMatch` (an ETag from
+ * getObjectWithEtag) the write only happens if the object is unchanged; with
+ * `ifNoneMatch: "*"` only if it doesn't exist yet. Otherwise it throws
+ * PreconditionFailedError (412, or 409 when another conditional write to the
+ * same key was in flight).
+ */
 export async function putObject(
   key: string,
   body: Buffer | Uint8Array,
-  contentType: string
+  contentType: string,
+  conditions: { ifMatch?: string; ifNoneMatch?: "*" } = {}
 ): Promise<void> {
-  await getClient().send(
-    new PutObjectCommand({
-      Bucket: getBucket(),
-      Key: key,
-      Body: body,
-      ContentType: contentType,
-    })
-  );
+  try {
+    await getClient().send(
+      new PutObjectCommand({
+        Bucket: getBucket(),
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ...(conditions.ifMatch ? { IfMatch: conditions.ifMatch } : {}),
+        ...(conditions.ifNoneMatch ? { IfNoneMatch: conditions.ifNoneMatch } : {}),
+      })
+    );
+  } catch (error) {
+    const conditional = Boolean(conditions.ifMatch || conditions.ifNoneMatch);
+    const status = httpStatus(error);
+    if (conditional && (status === 412 || status === 409)) {
+      throw new PreconditionFailedError(key);
+    }
+    throw error;
+  }
+}
+
+/** The object and its ETag (for a later conditional putObject), or null on 404. */
+export async function getObjectWithEtag(
+  key: string
+): Promise<{ body: Buffer; etag: string } | null> {
+  let result;
+  try {
+    result = await getClient().send(new GetObjectCommand({ Bucket: getBucket(), Key: key }));
+  } catch (error) {
+    const status = httpStatus(error);
+    const name = (error as { name?: string }).name;
+    if (status === 404 || name === "NoSuchKey") return null;
+    throw error;
+  }
+  const bytes = await result.Body?.transformToByteArray();
+  if (!bytes || !result.ETag) {
+    throw new Error(`Object read without body or ETag: ${key}`);
+  }
+  return { body: Buffer.from(bytes), etag: result.ETag };
 }
 
 export async function getObject(key: string): Promise<Buffer> {

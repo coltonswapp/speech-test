@@ -32,6 +32,7 @@
     "clip:video-info": "dotenv -e .env.local -- tsx scripts/clip-video-info.ts",
     "clip:tokenize-compare": "dotenv -e .env.local -- tsx scripts/clip-tokenize-compare.ts",
     "eval:token-sync": "dotenv -e .env.local -- tsx scripts/eval-token-sync.ts",
+    "r2:conditional-check": "dotenv -e .env.local -- tsx --conditions=react-server scripts/r2-conditional-write-check.ts",
     "site:scenes-preview": "dotenv -e .env.local -- tsx --conditions=react-server scripts/site-scenes-preview.ts",
     "tts:voice-catalog": "dotenv -e .env.local -- tsx scripts/generate-gemini-voice-catalog.ts"
   },

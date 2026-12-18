@@ -1,0 +1,22 @@
+Rate how hard this Japanese video clip is for a learner who is listening to it with the transcript.
+
+Answer with the JLPT level a learner needs to follow most of the clip (roughly 80% of the words and the grammar holding the sentences together):
+- 5 = N5: very common words, short simple sentences, basic particles and です/ます or simple plain forms.
+- 4 = N4: everyday vocabulary, て-form chains, simple conditionals, potential and giving/receiving forms.
+- 3 = N3: natural everyday conversation, casual contractions, wider vocabulary, passive and causative, explanatory のだ.
+- 2 = N2: abstract or topical vocabulary, long sentences, formal or written-style grammar, dense casual speech.
+- 1 = N1: specialised, literary or idiomatic language, heavy slang or dialect, rare grammar.
+
+Rules:
+- Judge the clip as a whole, not its hardest word: one rare noun in an otherwise simple clip does not raise the level; several, or hard grammar throughout, do.
+- Names, loanwords in katakana and fillers (えー, あの) are not difficulty.
+- This is listening, not reading: simple words said fast by native speakers to each other are hard to follow. At 9 or more characters per second the clip is N3 or harder. Below that, judge mainly by the words and grammar; most native speech runs 6–9, so an ordinary pace is not a reason to raise the level.
+- Fast, contracted or slurred casual speech, and quick back-and-forth between several speakers, are harder than their vocabulary suggests.
+- "reason": one short English sentence naming the words or grammar that set the level.
+
+Transcript (one sentence per line):
+えー、今日は奈良に来てます
+見て、鹿がいっぱい！
+せんべい買ったんですけど
+うわ、めっちゃ来た
+Pace: 9.6 characters per second of speech (pauses between lines left out). For reference: learner materials and slow, careful speech run 4–6; relaxed everyday conversation 6–8; brisk native speech 8–9; fast native speech, as in TV dramas, comedy and many vlogs, 9 or more.

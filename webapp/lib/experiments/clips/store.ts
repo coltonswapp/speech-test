@@ -5,9 +5,12 @@ import {
   getSignedDownloadUrl,
   getSignedUploadUrl,
   listChildPrefixes,
+  getObjectWithEtag,
   objectExists,
+  PreconditionFailedError,
   putObject,
 } from "@/lib/storage/r2";
+import { ClipPipelineError } from "@/lib/experiments/clips/asr";
 import {
   CLIP_ID_PATTERN,
   clipDraftSchema,
@@ -44,24 +47,62 @@ export async function clipExists(id: string): Promise<boolean> {
 export async function readClipDraft(id: string): Promise<ClipDraft | null> {
   if (!isValidClipId(id)) return null;
   if (!(await objectExists(draftKey(id)))) return null;
-  const parsed = clipDraftSchema.safeParse(
-    JSON.parse((await getObject(draftKey(id))).toString("utf8"))
-  );
+  return parseDraft(id, await getObject(draftKey(id)));
+}
+
+/**
+ * A conditional save lost: someone else saved the draft after it was read.
+ * Re-read and redo the change, or give up (HTTP 409 through clipErrorResponse).
+ */
+export class ClipDraftConflictError extends ClipPipelineError {
+  constructor(readonly clipId: string) {
+    super(`Clip ${clipId} was changed by someone else while this was running. Reload and try again.`, 409);
+    this.name = "ClipDraftConflictError";
+  }
+}
+
+function parseDraft(id: string, body: Buffer): ClipDraft {
+  const parsed = clipDraftSchema.safeParse(JSON.parse(body.toString("utf8")));
   if (!parsed.success) {
     throw new Error(`Clip draft ${id} is malformed: ${parsed.error.message}`);
   }
   return parsed.data;
 }
 
-export async function writeClipDraft(draft: ClipDraft): Promise<ClipDraft> {
+/** The draft and the ETag to pass back as writeClipDraft's `ifMatch`. */
+export async function readClipDraftWithEtag(
+  id: string
+): Promise<{ draft: ClipDraft; etag: string } | null> {
+  if (!isValidClipId(id)) return null;
+  const object = await getObjectWithEtag(draftKey(id));
+  if (!object) return null;
+  return { draft: parseDraft(id, object.body), etag: object.etag };
+}
+
+/**
+ * Saves the whole draft, then its list and token-search indexes. With
+ * `ifMatch` (from readClipDraftWithEtag) the save only happens if nobody saved
+ * the draft since that read; otherwise it throws ClipDraftConflictError and
+ * changes nothing. Without it, the last write wins, as it always has.
+ */
+export async function writeClipDraft(
+  draft: ClipDraft,
+  options: { ifMatch?: string } = {}
+): Promise<ClipDraft> {
   const now = new Date().toISOString();
   const listedAt = clipListedAt({ ...draft, updatedAt: now });
   const next = { ...draft, ...(listedAt ? { listedAt } : {}), updatedAt: now };
-  await putObject(
-    draftKey(draft.id),
-    Buffer.from(JSON.stringify(next, null, 2)),
-    "application/json"
-  );
+  try {
+    await putObject(
+      draftKey(draft.id),
+      Buffer.from(JSON.stringify(next, null, 2)),
+      "application/json",
+      options.ifMatch ? { ifMatch: options.ifMatch } : {}
+    );
+  } catch (error) {
+    if (error instanceof PreconditionFailedError) throw new ClipDraftConflictError(draft.id);
+    throw error;
+  }
   // Lists and token search read the indexes, so a draft saved without them
   // would be invisible there; let the error surface (the draft itself is
   // saved, so retrying is safe). Token rows are rebuilt inside upsertClipIndex.

@@ -1,9 +1,12 @@
 import "server-only";
 import { alignAudioUrl, alignerConfigured, AlignerError } from "@/lib/aligner/client";
 import { SegmentationError, tokenizeJapaneseLine } from "@/lib/dialogue/gemini-tokenize";
-import { validatedTokens } from "@/lib/dialogue/japanese-segmentation";
-import { isKana } from "@/lib/experiments/clips/token-edits";
-import { clauseChunks, mergeInflections } from "@/lib/experiments/clips/fallback-tokens";
+import {
+  basicWordSplit,
+  clauseChunks,
+  JAPANESE_CHAR,
+  noJapaneseLineMessage,
+} from "@/lib/experiments/clips/fallback-tokens";
 import { ClipPipelineError } from "@/lib/experiments/clips/asr";
 import { clipAudioUrl } from "@/lib/experiments/clips/store";
 import {
@@ -16,25 +19,6 @@ import { geminiTokenizeModel } from "@/lib/gemini/text-model";
 import { addTokenCounts, withUsageRun, ZERO_TOKENS } from "@/lib/experiments/clips/usage";
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
-
-/** Hiragana, katakana (incl. ー) or kanji. */
-const JAPANESE_CHAR = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]/u;
-
-/**
- * Fallback segmentation: ICU's Japanese dictionary word break (built into
- * Node), cleaned by the same validation as Gemini output (punctuation dropped,
- * colloquial んで/んだ suffixes merged). Kana tokens read as themselves; the
- * rest get no reading, so the aligner romanizes them and flags them orange.
- */
-function basicWordSplit(text: string): Array<{ text: string; reading?: string }> {
-  const segments = [...new Intl.Segmenter("ja", { granularity: "word" }).segment(text)]
-    .map((s) => s.segment)
-    .filter((s) => s.trim().length > 0);
-  const tokens = validatedTokens(segments, text) ?? [];
-  return mergeInflections(
-    tokens.map((t) => ({ text: t.text, ...(isKana(t.text) ? { reading: t.text } : {}) }))
-  );
-}
 
 type LineTokens = { tokens: Array<{ text: string; reading?: string }>; basicSplit: boolean };
 
@@ -128,10 +112,7 @@ export async function tokenizeClipDraft(
   const latinOnly = draft.sentences.findIndex((s) => !JAPANESE_CHAR.test(s.text));
   if (latinOnly >= 0) {
     const text = draft.sentences[latinOnly].text;
-    throw new ClipPipelineError(
-      `Line ${latinOnly + 1} (“${text.slice(0, 40)}”) has no Japanese. Write it in katakana as a subtitle would (e.g. Let's go! → レッツゴー！) or delete it, save, then tokenize.`,
-      422
-    );
+    throw new ClipPipelineError(noJapaneseLineMessage(latinOnly, text), 422);
   }
   // One request per line (batching lines changes how Gemini segments them),
   // but several lines in flight at once: a 37-line clip took 6.5 minutes one

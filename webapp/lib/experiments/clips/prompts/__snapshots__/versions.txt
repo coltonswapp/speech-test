@@ -1,0 +1,7 @@
+{
+  "translate": 1,
+  "level": 1,
+  "feed": 1,
+  "tokenize": 1,
+  "tag": 1
+}

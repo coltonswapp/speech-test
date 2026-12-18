@@ -270,6 +270,9 @@ export function clipTagInput(draft: {
   };
 }
 
+/** Bump when the tag prompt text or answer shape changes (prompts.test.ts pins the text). */
+export const CLIP_TAG_PROMPT_VERSION = 1;
+
 export function buildClipTagPrompt(input: ClipTagInput): string {
   const hints = input.title ? titleHints(input.title) : { hashtags: [], labels: [] };
   const meta = [

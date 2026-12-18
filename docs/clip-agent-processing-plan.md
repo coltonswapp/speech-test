@@ -37,7 +37,8 @@ Stage A needs a transcript. Stage B needs alignment and translation.
 ### Phase 0: prep (done in this commit)
 This plan, the branch, deps installed.
 
-### Phase 1: shared modules, no behaviour change (one PR)
+### Phase 1: shared modules, no behaviour change (one PR) — done 2026-12-18
+Built as planned, with two adjustments: `basicWordSplit`, `JAPANESE_CHAR` and the no-Japanese message went into the existing pure `fallback-tokens.ts` rather than a new file, and tokenize and tag prompts got versions and snapshots too. `pnpm r2:conditional-check` checks the live bucket honours `If-Match`; run it before Phase 3 relies on conditional writes.
 - Move the prompt builders and answer parsing out of `server-only` modules into pure ones, with identical text:
   - `translate.ts` `buildPrompt` → `lib/experiments/clips/prompts/translate.ts`
   - `level.ts` `buildPrompt` → `prompts/level.ts`

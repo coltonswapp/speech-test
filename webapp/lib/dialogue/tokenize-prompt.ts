@@ -4,6 +4,13 @@
 
 import type { GeminiThinkingLevel } from "@/lib/gemini/text-model";
 
+/**
+ * Bump when the tokenize prompt text or answer shape changes. Coding agents
+ * get this version with each prompt (clip-agent-processing-plan.md); the clip
+ * prompt snapshot test pins the text.
+ */
+export const TOKENIZE_PROMPT_VERSION = 1;
+
 /** Thinking level for tokenize calls; geminiThinkingConfig adapts it per model. */
 export const TOKENIZE_THINKING_LEVEL: GeminiThinkingLevel = "low";
 

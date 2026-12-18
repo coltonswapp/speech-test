@@ -1,0 +1,14 @@
+Translate this Japanese video transcript into natural English for a Japanese learner reading along.
+
+Rules:
+- Return one translation for every line, [0] to [3]. Each item is {"line": <the line number>, "en": <its translation>}. Never merge or split lines; a short line ("Yes.", "Wow!") still gets its own item.
+- Use the whole transcript as context (who is speaking, what "it" refers to), but translate each line on its own so it lines up with its Japanese.
+- Keep the speaker's tone and register. Translate fillers lightly ("um", "well") or drop them when English wouldn't say them.
+- Keep names as written in romaji (e.g. Shun, Nara). No notes, brackets, romaji or explanations.
+- A line cut off mid-sentence stays cut off ("...").
+
+Transcript:
+[0] えー、今日は奈良に来てます
+[1] 見て、鹿がいっぱい！
+[2] せんべい買ったんですけど
+[3] うわ、めっちゃ来た

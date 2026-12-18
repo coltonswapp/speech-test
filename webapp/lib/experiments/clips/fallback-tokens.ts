@@ -7,6 +7,9 @@
 // knows nothing about conjugation: 来まして comes back as 来 + まして. That
 // split is patched by mergeInflections.
 
+import { validatedTokens } from "@/lib/dialogue/japanese-segmentation";
+import { isKana } from "@/lib/experiments/clips/token-edits";
+
 /** Chunks for the retry stay at or under this many characters where possible. */
 export const CLAUSE_CHUNK_MAX_CHARS = 30;
 
@@ -87,4 +90,31 @@ export function mergeInflections(tokens: Piece[]): Piece[] {
     else out.push(token);
   }
   return out;
+}
+
+/** Hiragana, katakana (incl. ー) or kanji. */
+export const JAPANESE_CHAR = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]/u;
+
+/**
+ * The tokenize step refuses a line with no kana or kanji (ASR sometimes writes
+ * English as English): it can't be segmented or aligned. Says which and how to fix it.
+ */
+export function noJapaneseLineMessage(index: number, text: string): string {
+  return `Line ${index + 1} (“${text.slice(0, 40)}”) has no Japanese. Write it in katakana as a subtitle would (e.g. Let's go! → レッツゴー！) or delete it, save, then tokenize.`;
+}
+
+/**
+ * Fallback segmentation: ICU's Japanese dictionary word break (built into
+ * Node), cleaned by the same validation as Gemini output (punctuation dropped,
+ * colloquial んで/んだ suffixes merged). Kana tokens read as themselves; the
+ * rest get no reading, so the aligner romanizes them and flags them orange.
+ */
+export function basicWordSplit(text: string): Array<{ text: string; reading?: string }> {
+  const segments = [...new Intl.Segmenter("ja", { granularity: "word" }).segment(text)]
+    .map((s) => s.segment)
+    .filter((s) => s.trim().length > 0);
+  const tokens = validatedTokens(segments, text) ?? [];
+  return mergeInflections(
+    tokens.map((t) => ({ text: t.text, ...(isKana(t.text) ? { reading: t.text } : {}) }))
+  );
 }

@@ -27,6 +27,8 @@
     "clip:supercut": "dotenv -e .env.local -- tsx scripts/clip-supercut.ts",
     "clip:queue-batch": "dotenv -e .env.local -- tsx scripts/clip-queue-batch.ts",
     "clip:queue-difficulty": "dotenv -e .env.local -- tsx scripts/clip-queue-difficulty.ts",
+    "clip:agent-export": "dotenv -e .env.local -- tsx scripts/clip-agent-export.ts",
+    "clip:agent-score": "tsx scripts/clip-agent-score.ts",
     "clip:asr-compare": "dotenv -e .env.local -- tsx scripts/clip-asr-compare.ts",
     "clip:tag": "dotenv -e .env.local -- tsx scripts/clip-tag.ts",
     "clip:video-info": "dotenv -e .env.local -- tsx scripts/clip-video-info.ts",

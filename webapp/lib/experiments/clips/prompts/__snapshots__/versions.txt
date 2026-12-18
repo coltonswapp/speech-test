@@ -3,5 +3,6 @@
   "level": 1,
   "feed": 1,
   "tokenize": 1,
+  "tokenizeBatch": 1,
   "tag": 1
 }

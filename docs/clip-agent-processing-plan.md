@@ -50,6 +50,10 @@ Built as planned, with two adjustments: `basicWordSplit`, `JAPANESE_CHAR` and th
 - Check: `pnpm lint`, `node --test` with tsx, `next build` typecheck.
 
 ### Phase 2: offline qualification (scripts only, read-only on prod data)
+Status 2026-12-18: scripts built (`clip:agent-export`, `clip:agent-score`, pure helpers in `lib/experiments/clips/agent-eval.ts`) and a first 40-clip export taken read-only from R2. The scorer was checked with an "oracle" agent that copies the current answers (100% where it should be).
+
+Finding: the answer key is thin. Of 879 fully processed clips, 19 carry any hand judgement: 0 hand-set levels, 1 hand-set tag set, 18 hand feed decisions (4 of them on clips that pass the measured rules). So level, tag and feed are scored mostly as agreement with Gemini 3.8 Flash, and the level gate below needs editor ratings first: rate about 30 clips by hand (or point the export at wherever the queue's editor ratings live) before trusting a level verdict. Hand-fixed tokens need the database (line cache), which the export doesn't read yet.
+
 - `pnpm clip:agent-export --clips N --out ./agent-eval`: for N listed clips already processed by Gemini, writes per clip:
   - `tokenize.lines.json` (one prompt per line) and `tokenize.batch.prompt.txt` (instructions once plus a numbered list)
   - `translate.prompt.txt`, `level.prompt.txt`, `tag.prompt.txt`, `feed.prompt.txt`

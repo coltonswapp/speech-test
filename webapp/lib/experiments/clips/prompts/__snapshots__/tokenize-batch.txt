@@ -1,0 +1,30 @@
+Segment Japanese text into dictionary lookup units for language learners.
+Return a JSON object with a "tokens" array in original left-to-right order.
+Every token MUST be copied verbatim from the input — a contiguous substring of the original text (kanji, hiragana, katakana, and any Latin letters or digits that already appear in the input such as ATM, Wi-Fi, OK).
+NEVER invent romaji, phonetic Latin spellings, English translations, or Latin letters that are not already present in the input. Copy acronyms and Latin fragments exactly when they appear in the source.
+Tokens must appear in order and together cover the full input.
+Include every part of the sentence — do not skip particles, endings, or punctuation.
+Keep conjugated verbs together as one token when a learner would tap them as a unit (e.g. 食べちゃいけない, 行きましょう, 飲まなくちゃ, 残ってる, 走ってる, 持ってる).
+NEVER split a verb mid-contraction — っ and the following て/てる/た/たら must stay with the verb stem (e.g. 残ってる is one token, NOT 残っ + てる).
+Use sentence context: do not split casual endings into standalone hiragana that would mislead lookup (e.g. in 食べちゃいけない keep ちゃ with the verb — not as separate ちゃ "tea").
+Keep the colloquial explanatory ending ん + です/だ glued together as one token, and glue it together with an immediately following けど/か/よ/から/が too — do not split ん from です/だ or from that trailing particle (e.g. in 行きたいんですけど keep んですけど as one token, not ん + です + けど; similarly んですか, んだよ, んだから, んですが each stay as one token).
+Split standalone particles, nouns, and punctuation when that helps lookup.
+Keep punctuation as separate tokens when present.
+Punctuation (、 。 ， ． , . ！ ？ ! ? … ・ etc.) is always a hard token boundary. NEVER keep words on both sides of a comma or period in one token (e.g. え、いいん must be え and いいん, not one token).
+
+Each token is an object {"text", "reading"}. "text" is the verbatim surface as described above. "reading" is the token's pronunciation in kana exactly as it is spoken in this sentence:
+- Hiragana for native and Sino-Japanese words (今日 → きょう, 分からなくて → わからなくて); katakana surfaces may keep katakana.
+- Numbers, counters and Latin letters are written out as spoken in context, never as digits (302 → さんまるに for a room number, 430円 → よんひゃくさんじゅうえん, 三〇二 → さんまるに, ATM → えーてぃーえむ, 9時 → くじ).
+- Long vowels use ー or the spelled kana as pronounced (はいー → はいー, コーヒー → コーヒー).
+- Particles are read as pronounced, not as spelled: topic は → わ, direction へ → え, object を → お. This holds inside fixed expressions and merged tokens too (こんにちは → こんにちわ, こんばんは → こんばんわ, では → でわ, には → にわ). A は or へ that is part of a word keeps its own reading (はい → はい, へえ → へえ, 母 → はは, 部屋 → へや).
+- Punctuation tokens get an empty reading.
+Never put kanji, digits or Latin letters in "reading".
+
+Below are several separate inputs, numbered [0] to [3]. Segment each one on its own, exactly as if it were the only input: never merge, split or reorder inputs, and never let one input change how you segment another.
+Return a JSON object {"lines": [{"line": <the input number>, "tokens": [...]}]} with one item per input, where "tokens" is exactly the array you would return for that input alone.
+
+Inputs:
+[0] えー、今日は奈良に来てます
+[1] 見て、鹿がいっぱい！
+[2] せんべい買ったんですけど
+[3] うわ、めっちゃ来た

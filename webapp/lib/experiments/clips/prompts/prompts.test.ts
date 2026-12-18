@@ -9,7 +9,12 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { buildTokenizePrompt, TOKENIZE_PROMPT_VERSION } from "@/lib/dialogue/tokenize-prompt";
+import {
+  buildTokenizeBatchPrompt,
+  buildTokenizePrompt,
+  TOKENIZE_BATCH_PROMPT_VERSION,
+  TOKENIZE_PROMPT_VERSION,
+} from "@/lib/dialogue/tokenize-prompt";
 import { buildClipTagPrompt, CLIP_TAG_PROMPT_VERSION } from "@/lib/experiments/clips/tags";
 import { buildFeedPrompt, FEED_PROMPT_VERSION } from "./feed";
 import {
@@ -52,6 +57,7 @@ const VERSIONS = {
   level: LEVEL_PROMPT_VERSION,
   feed: FEED_PROMPT_VERSION,
   tokenize: TOKENIZE_PROMPT_VERSION,
+  tokenizeBatch: TOKENIZE_BATCH_PROMPT_VERSION,
   tag: CLIP_TAG_PROMPT_VERSION,
 };
 
@@ -78,6 +84,7 @@ describe("clip step prompts", () => {
   it("tokenize", () => {
     matchesSnapshot("tokenize", buildTokenizePrompt(S[2]!, false));
     matchesSnapshot("tokenize-retry", buildTokenizePrompt(S[2]!, true));
+    matchesSnapshot("tokenize-batch", buildTokenizeBatchPrompt(S));
   });
 
   it("tag", () => {

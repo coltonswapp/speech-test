@@ -51,3 +51,22 @@ export function buildTokenizePrompt(text: string, isRetry: boolean): string {
     ? `${base}${RETRY_SUFFIX}\n\nInput:\n${text}`
     : `${base}\n\nInput:\n${text}`;
 }
+
+/**
+ * Experimental: several lines in one request, for coding agents (one turn per
+ * clip instead of one per line). Production sends one line per request,
+ * because Gemini segments a line differently when it sees its neighbours; the
+ * clip agent evaluation measures whether this format does the same.
+ */
+export const TOKENIZE_BATCH_PROMPT_VERSION = 1;
+
+export function buildTokenizeBatchPrompt(lines: string[]): string {
+  const numbered = lines.map((text, i) => `[${i}] ${text}`).join("\n");
+  return `${INSTRUCTIONS_TEXT}${READING_INSTRUCTIONS}
+
+Below are several separate inputs, numbered [0] to [${lines.length - 1}]. Segment each one on its own, exactly as if it were the only input: never merge, split or reorder inputs, and never let one input change how you segment another.
+Return a JSON object {"lines": [{"line": <the input number>, "tokens": [...]}]} with one item per input, where "tokens" is exactly the array you would return for that input alone.
+
+Inputs:
+${numbered}`;
+}

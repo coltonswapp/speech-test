@@ -8,6 +8,8 @@ import { IssueStatusBadge } from "@/components/content-issues/issue-status-badge
 import { parseIssueId } from "@/lib/content-issues/subjects";
 import { ClipIssueDetail } from "@/components/experiments/clips/clip-feedback";
 import { SceneIssue } from "@/components/content-issues/scene-issue";
+import { WordIssue } from "@/components/content-issues/word-issue";
+import { wordDetail } from "@/lib/content-issues/words";
 import { IssueReporter } from "@/components/content-issues/issue-reporter";
 import { LocalTime } from "@/components/content-issues/local-time";
 import { agentSettings } from "@/lib/content-issues/agents";
@@ -141,6 +143,33 @@ export default async function DetailPage({ params }: { params: Promise<{ id: str
             </aside>
           ) : null}
         </div>
+      </div>
+    );
+  }
+
+  if (kind === "word") {
+    const word = await wordDetail(key).catch((e) => {
+      if (e instanceof AttemptError && e.status === 404) notFound();
+      throw e;
+    });
+    return (
+      <div className="flex flex-col gap-6">
+        <Header
+          eyebrow={`${ISSUE_SUBJECT_LABELS.word} pronunciation`}
+          title={
+            <span lang="ja">
+              {word.expression || word.reading}
+              {word.expression && word.expression !== word.reading ? (
+                <span className="text-muted-foreground">（{word.reading}）</span>
+              ) : null}
+            </span>
+          }
+          status={word.status}
+          reasons={word.reasons.map((reason) => issueReasonLabel("word", reason))}
+          createdAt={word.createdAt}
+          action={<CopyIssueLink issueId={id} label="Copy link to issue" />}
+        />
+        <WordIssue issue={word} />
       </div>
     );
   }

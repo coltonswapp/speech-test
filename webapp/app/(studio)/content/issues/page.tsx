@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRightIcon, FilmIcon, InboxIcon, MessagesSquareIcon, TriangleAlertIcon } from "lucide-react";
+import { ChevronRightIcon, FilmIcon, InboxIcon, MessagesSquareIcon, TriangleAlertIcon, Volume2Icon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { CopyIssueLink } from "@/components/content-issues/copy-issue-link";
@@ -31,6 +31,7 @@ const STATUS_FILTERS: { value: Query["status"]; label: string }[] = [
 const SUBJECT_ICONS: Record<IssueSubject, typeof FilmIcon> = {
   clip: FilmIcon,
   scene: MessagesSquareIcon,
+  word: Volume2Icon,
 };
 
 function href(params: Partial<Query>): string {
@@ -80,7 +81,7 @@ export default async function IssuesPage({ searchParams }: { searchParams: Promi
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Content Issues</h1>
         <p className="text-sm text-muted-foreground">
-          Problems learners reported from the app, on clips and dialogue scenes. Newest first.
+          Problems learners reported from the app, on clips, dialogue scenes and word pronunciation. Newest first.
         </p>
       </div>
 

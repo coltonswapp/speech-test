@@ -1,4 +1,4 @@
-export const issueSubjects = ["clip", "scene"] as const;
+export const issueSubjects = ["clip", "scene", "word"] as const;
 export type IssueSubject = (typeof issueSubjects)[number];
 
 export type ParsedIssueRef = { subject: IssueSubject; key: string };

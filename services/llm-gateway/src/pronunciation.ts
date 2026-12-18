@@ -11,9 +11,10 @@ import { isObject, type Body } from "./validate.js";
  * reading) in `pronunciationIssues`, so every report of 病院 lands on the same issue.
  * Individual reports live under it in `reports/` and expire like lesson reports.
  *
- * Studio resolves an issue by writing `override` ({ text?, yomigana? }) with
+ * Studio resolves an issue by writing `override` ({ text?, yomigana?, take? }) with
  * `hasOverride: true` and bumping `override.revision`; the TTS route reads overrides
  * through the small cache below, so a fix reaches every user within a minute.
+ * `take` is a re-roll counter: same input, new clip, for when Chirp's read is just off.
  */
 
 export const PRONUNCIATION_COLLECTION = "pronunciationIssues";
@@ -32,7 +33,7 @@ export function wordKey(expression: string, reading: string): string {
 
 // MARK: Overrides
 
-export type PronunciationOverride = { text?: string; yomigana?: string; revision: number };
+export type PronunciationOverride = { text?: string; yomigana?: string; take: number; revision: number };
 
 let overrides = new Map<string, PronunciationOverride>();
 let loadedAt = 0;
@@ -52,8 +53,9 @@ function loadOverrides(): Promise<void> {
         if (!raw) continue;
         const text = typeof raw.text === "string" && raw.text.trim() ? raw.text.trim() : undefined;
         const yomigana = typeof raw.yomigana === "string" && raw.yomigana.trim() ? raw.yomigana.trim() : undefined;
-        if (!text && !yomigana) continue;
-        next.set(doc.id, { text, yomigana, revision: typeof raw.revision === "number" ? raw.revision : 0 });
+        const take = typeof raw.take === "number" && raw.take > 0 ? Math.floor(raw.take) : 0;
+        if (!text && !yomigana && !take) continue;
+        next.set(doc.id, { text, yomigana, take, revision: typeof raw.revision === "number" ? raw.revision : 0 });
       }
       overrides = next;
       loadedAt = Date.now();

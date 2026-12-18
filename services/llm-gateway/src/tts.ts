@@ -133,9 +133,11 @@ async function synthesize(text: string, voice: string, yomigana?: string): Promi
   return Buffer.from(json.audioContent, "base64");
 }
 
-function clipHash(voice: string, text: string, yomigana?: string): string {
-  // Without a pitch override the key is unchanged from the first release, so cached clips stay valid.
-  const material = yomigana ? `${voice}\n${text}\n${yomigana}` : `${voice}\n${text}`;
+function clipHash(voice: string, text: string, yomigana?: string, take = 0): string {
+  // Without a pitch override or re-roll the key is unchanged from the first release, so cached
+  // clips stay valid. A take > 0 is a new clip for the same input (Studio "Regenerate take").
+  let material = yomigana ? `${voice}\n${text}\n${yomigana}` : `${voice}\n${text}`;
+  if (take > 0) material += `\ntake:${take}`;
   return createHash("sha256").update(material).digest("hex");
 }
 
@@ -168,7 +170,7 @@ export async function pronounce(uid: string, input: TtsInput, ifNoneMatch?: stri
   const voice = voiceName();
   const text = override?.text ?? textFor(input);
   const yomigana = override?.yomigana;
-  const hash = clipHash(voice, text, yomigana);
+  const hash = clipHash(voice, text, yomigana, override?.take ?? 0);
   const etag = `"${hash.slice(0, 20)}"`;
   if (ifNoneMatch && ifNoneMatch.split(",").map((value) => value.trim()).includes(etag)) {
     return { notModified: true, voice, text, yomigana, etag };

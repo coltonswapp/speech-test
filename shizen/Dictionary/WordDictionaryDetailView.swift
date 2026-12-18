@@ -11,11 +11,11 @@ import UIKit
 /// Scrollable content is the host's job; this view stacks word, kanji, and definition sections.
 final class WordDictionaryDetailView: UIView {
 
-    private let wordSpeaker = WordUtteranceSpeaker()
+    private let wordPronouncer = WordPronouncer()
+    /// Kana reading the speaker button says (falls back to the surface when there is none).
     private var speechText = ""
-#if DEBUG
+    /// Written form for the same word; providers may use it alongside the reading.
     private var speechExpression = ""
-#endif
 
     private let contentStack = UIStackView()
 
@@ -310,9 +310,7 @@ final class WordDictionaryDetailView: UIView {
         guard !surface.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             isHidden = true
             speechText = ""
-#if DEBUG
             speechExpression = ""
-#endif
             saveDraft = nil
             contextualFlashcardDefinition = nil
             rankedFlashcardDefinition = nil
@@ -443,9 +441,7 @@ final class WordDictionaryDetailView: UIView {
         }
 
         speechText = readingForRomaji.isEmpty ? surface.trimmingCharacters(in: .whitespacesAndNewlines) : readingForRomaji
-#if DEBUG
         speechExpression = displayHeadword
-#endif
 
         let senses = contextSensitive ? [] : VocabSenseList.collect(from: senseSource)
         let gloss = senses.first?.text
@@ -924,9 +920,7 @@ final class WordDictionaryDetailView: UIView {
         setLookupNote(nil)
         hideConjugationForm()
         speechText = reading.isEmpty ? surface : reading
-#if DEBUG
         speechExpression = surface
-#endif
 
         let pieces = tokens
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -2657,7 +2651,7 @@ final class WordDictionaryDetailView: UIView {
 #if DEBUG
         if speakWithTTSExperiment(expression: speechExpression, reading: speechText) { return }
 #endif
-        wordSpeaker.speak(speechText)
+        wordPronouncer.speak(expression: speechExpression, reading: speechText)
     }
 
     @objc private func speakDictionaryFormTapped() {
@@ -2665,14 +2659,14 @@ final class WordDictionaryDetailView: UIView {
 #if DEBUG
         if speakWithTTSExperiment(expression: shown.form, reading: shown.kana.isEmpty ? shown.form : shown.kana) { return }
 #endif
-        wordSpeaker.speak(shown.kana.isEmpty ? shown.form : shown.kana)
+        wordPronouncer.speak(expression: shown.form, reading: shown.kana.isEmpty ? shown.form : shown.kana)
     }
 
 #if DEBUG
     private func speakWithTTSExperiment(expression: String, reading: String) -> Bool {
         let experiment = JapaneseTTSTestSession.shared
         guard experiment.useForDictionary else { return false }
-        wordSpeaker.stop()
+        wordPronouncer.stop()
         experiment.play(.init(expression: expression, reading: reading), source: "dictionary") { [weak self] outcome in
             guard outcome != "Played" else { return }
             self?.nearestViewController()?.showToast(text: outcome, sentiment: .negative)

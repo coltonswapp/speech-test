@@ -116,6 +116,11 @@ enum LLMGatewayClient {
         }
     }
 
+    /// POST returning the raw response body (e.g. `v1/tts` audio). `timeout` caps each attempt.
+    static func postData<Body: Encodable>(_ path: String, body: Body, timeout: TimeInterval? = nil) async throws -> Data {
+        try await requestData(path, method: "POST", body: try JSONEncoder().encode(body), timeout: timeout)
+    }
+
     /// Vote on a generate response. Failures are swallowed so the thumb can stay selected.
     static func postFeedback(
         _ receipt: LLMFeedbackReceipt,
@@ -163,10 +168,11 @@ enum LLMGatewayClient {
         _ path: String,
         method: String,
         query: [String: String] = [:],
-        body: Data?
+        body: Data?,
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
         do {
-            return try await performRequest(path, method: method, query: query, body: body)
+            return try await performRequest(path, method: method, query: query, body: body, timeout: timeout)
         } catch {
             reportFailure(error, path: path)
             throw error
@@ -201,7 +207,8 @@ enum LLMGatewayClient {
         _ path: String,
         method: String,
         query: [String: String],
-        body: Data?
+        body: Data?,
+        timeout: TimeInterval?
     ) async throws -> Data {
         guard let baseURL else { throw LLMGatewayError.notConfigured }
         guard let user = Auth.auth().currentUser, !user.isAnonymous else {
@@ -215,10 +222,10 @@ enum LLMGatewayClient {
         guard let url = components?.url else { throw LLMGatewayError.invalidRequest("Bad gateway URL") }
 
         let token = try await user.getIDToken()
-        var (data, http) = try await send(url: url, method: method, body: body, token: token)
+        var (data, http) = try await send(url: url, method: method, body: body, token: token, timeout: timeout)
         if http.statusCode == 401 {
             let refreshed = try await user.getIDToken(forcingRefresh: true)
-            (data, http) = try await send(url: url, method: method, body: body, token: refreshed)
+            (data, http) = try await send(url: url, method: method, body: body, token: refreshed, timeout: timeout)
         }
 
         guard (200...299).contains(http.statusCode) else {
@@ -273,8 +280,9 @@ enum LLMGatewayClient {
         return LLMGeneratePayload(result: result, model: model, usage: usage, feedback: feedback)
     }
 
-    private static func send(url: URL, method: String, body: Data?, token: String) async throws -> (Data, HTTPURLResponse) {
+    private static func send(url: URL, method: String, body: Data?, token: String, timeout: TimeInterval?) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

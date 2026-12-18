@@ -524,6 +524,26 @@ export const updateScenarioSchema = z.object({
   quiz: z.array(quizQuestionSchema).nullable().optional(),
   // Original Claude `.md` brief (Studio-only). null clears; omit = unchanged.
   sourceScript: z.string().nullable().optional(),
+  // shizenapp.com free scene export (GET /api/site/scenes).
+  webFree: z.boolean().optional(),
+  webFreeFrom: z.coerce.date().nullable().optional(),
+  webFreeUntil: z.coerce.date().nullable().optional(),
+  webPlace: z.string().trim().max(40).nullable().optional(),
+  webSituation: z.string().trim().max(300).nullable().optional(),
+  // "<spokenLineIndex>:<tokenIndex>" → dictionary override for that token.
+  tokenGlosses: z
+    .record(
+      z.string().regex(/^\d+:\d+$/),
+      z.object({
+        surface: z.string().min(1),
+        reading: z.string().min(1).optional(),
+        base: z.string().min(1).optional(),
+        pos: z.string().min(1).optional(),
+        meaning: z.string().min(1).max(80).optional(),
+      })
+    )
+    .nullable()
+    .optional(),
 });
 
 export const generateLinesRequestSchema = z.object({

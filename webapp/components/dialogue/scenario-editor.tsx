@@ -19,6 +19,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { contentApi } from "@/lib/content/client";
@@ -269,6 +270,9 @@ export function ScenarioEditor({
         highlights: sanitizeHighlightsForSave(current.highlights),
         quiz: current.quiz,
         sourceScript: sourceScriptText.trim() ? sourceScriptText : null,
+        webFree: current.webFree,
+        webPlace: current.webPlace?.trim() || null,
+        webSituation: current.webSituation?.trim() || null,
       });
     },
     onSuccess: ({ scenario }) => {
@@ -781,6 +785,49 @@ export function ScenarioEditor({
                   onChange={(e) => update("setting", e.target.value || null)}
                   placeholder="At the library — a student asks the librarian where to find quiet study desks."
                 />
+              </div>
+
+              <div className="flex flex-col gap-3 rounded-md border p-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <Label htmlFor="web-free-toggle">Free on shizenapp.com</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Exports this scene to the public site&apos;s free scene
+                      pages on its next build. Needs published audio, complete
+                      karaoke, a place tag and a situation. The setting above
+                      is never shown on the site.
+                    </p>
+                  </div>
+                  <Switch
+                    id="web-free-toggle"
+                    checked={draft.webFree ?? false}
+                    onCheckedChange={(next) => update("webFree", next)}
+                  />
+                </div>
+                {draft.webFree && (
+                  <div className="grid grid-cols-[10rem_1fr] gap-4">
+                    <div className="flex flex-col gap-2">
+                      <Label>Place tag</Label>
+                      <Input
+                        value={draft.webPlace ?? ""}
+                        onChange={(e) =>
+                          update("webPlace", e.target.value || null)
+                        }
+                        placeholder="festival"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <Label>Situation (public, one sentence)</Label>
+                      <Input
+                        value={draft.webSituation ?? ""}
+                        onChange={(e) =>
+                          update("webSituation", e.target.value || null)
+                        }
+                        placeholder="Kaito follows the smell of takoyaki to a festival stall and buys a box."
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-3 rounded-md border p-4">

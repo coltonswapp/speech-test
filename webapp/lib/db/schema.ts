@@ -388,10 +388,48 @@ export const dialogueScenario = pgTable("dialogue_scenario", {
   // Original Claude `.md` brief used to author the scene (Studio-only; never
   // exported to /api/public/dialogues or the iOS app).
   sourceScript: text("source_script"),
+  // shizenapp.com free scene pages (GET /api/site/scenes). Opt-in; exported
+  // only while now falls inside [webFreeFrom, webFreeUntil] (null = open).
+  webFree: boolean("web_free").notNull().default(false),
+  webFreeFrom: timestamp("web_free_from", { withTimezone: true }),
+  webFreeUntil: timestamp("web_free_until", { withTimezone: true }),
+  // Short lowercase place tag for site filtering ("festival", "cafe").
+  webPlace: text("web_place"),
+  // One public English sentence setting the scene. `setting` holds writer
+  // notes and is never shown on the site.
+  webSituation: text("web_situation"),
+  // Per-token dictionary overrides for the site export, keyed
+  // "<spokenLineIndex>:<tokenIndex>". See lib/site-scenes/glosses.ts.
+  tokenGlosses: jsonb("token_glosses"),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
 });
+
+/**
+ * JMdict rows copied from the app's shizen/jmdict.sqlite (scripts/
+ * build_jmdict.py) by `pnpm db:load-jmdict`, one row per sense. The site
+ * scene export looks words up here so web glosses come from the same data
+ * the app shows. Read-only at runtime.
+ */
+export const jmdictEntry = pgTable(
+  "jmdict_entry",
+  {
+    id: integer("id").primaryKey(),
+    sequence: integer("sequence").notNull(),
+    expression: text("expression").notNull(),
+    reading: text("reading").notNull(),
+    primaryReading: text("primary_reading"),
+    glossary: text("glossary").notNull(),
+    tags: text("tags"),
+    score: integer("score").notNull().default(0),
+  },
+  (table) => [
+    index("jmdict_entry_expression_idx").on(table.expression),
+    index("jmdict_entry_reading_idx").on(table.reading),
+    index("jmdict_entry_primary_reading_idx").on(table.primaryReading),
+  ]
+);
 
 /**
  * Learner-client content QA for a scenario (dialogue + quiz looked over).

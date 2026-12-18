@@ -3,36 +3,81 @@
 //  shizen
 //
 //  A thin ring traced around a round button while its audio downloads. It draws
-//  at a flat speed but stops 80% of the way round and waits there, so a full
-//  circle always means "done". When the fetch ends it closes from wherever it is
-//  at the same speed, then fades.
+//  part of the way round and waits there, so a full circle always means "done".
+//  When the fetch ends it closes from wherever it is, then fades. Timing lives in
+//  `FetchStrokeRingStyle`; Debug builds can tune it live from the Fetch ring playground.
 //
 
 import UIKit
 
-final class FetchStrokeRingView: UIView {
-    /// Time a full circle would take; every segment moves at this one speed.
-    static let fullCircleDuration: CFTimeInterval = 0.4
-    /// Where the ring waits while the fetch is still running.
-    static let holdFraction: CGFloat = 0.8
-    private static let fadeDuration: TimeInterval = 0.15
+struct FetchStrokeRingStyle: Codable, Equatable {
+    enum Curve: String, CaseIterable, Codable {
+        case linear, easeIn, easeOut, easeInOut
 
+        var timingFunction: CAMediaTimingFunction {
+            switch self {
+            case .linear: return CAMediaTimingFunction(name: .linear)
+            case .easeIn: return CAMediaTimingFunction(name: .easeIn)
+            case .easeOut: return CAMediaTimingFunction(name: .easeOut)
+            case .easeInOut: return CAMediaTimingFunction(name: .easeInEaseOut)
+            }
+        }
+    }
+
+    /// Seconds a full circle would take; the draw and the close share this speed.
+    var fullCircleDuration: Double = 0.4
+    /// Where the ring waits while the fetch is still running (0–1).
+    var holdFraction: Double = 0.8
+    /// Fetches that finish sooner than this never show the ring.
+    var appearDelay: Double = 0
+    var fadeDuration: Double = 0.15
+    /// Multiplies each button's own line width.
+    var lineWidthScale: Double = 1
+    var drawCurve: Curve = .linear
+    var closeCurve: Curve = .linear
+    /// Breathes the ring's opacity while it waits at the hold point.
+    var holdPulse = false
+
+    static let standard = FetchStrokeRingStyle()
+
+    #if DEBUG
+    private static let defaultsKey = "debug.fetchStrokeRingStyle"
+    static var current: FetchStrokeRingStyle = {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let saved = try? JSONDecoder().decode(FetchStrokeRingStyle.self, from: data) else { return .standard }
+        return saved
+    }() {
+        didSet {
+            if let data = try? JSONEncoder().encode(current) {
+                UserDefaults.standard.set(data, forKey: defaultsKey)
+            }
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
+    }
+    static let didChange = Notification.Name("FetchStrokeRingStyle.didChange")
+    #else
+    static let current = FetchStrokeRingStyle.standard
+    #endif
+}
+
+final class FetchStrokeRingView: UIView {
     private let ring = CAShapeLayer()
     private let color: UIColor
-    private let lineWidth: CGFloat
+    private let baseLineWidth: CGFloat
     private var isActive = false
+    private var isShown = false
     private var generation = 0
+    private var style = FetchStrokeRingStyle.current
 
     init(color: UIColor, lineWidth: CGFloat = 2.5) {
         self.color = color
-        self.lineWidth = lineWidth
+        self.baseLineWidth = lineWidth
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         translatesAutoresizingMaskIntoConstraints = false
         alpha = 0
         ring.fillColor = nil
-        ring.lineWidth = lineWidth
         ring.lineCap = .round
         ring.strokeEnd = 1
         layer.addSublayer(ring)
@@ -56,9 +101,16 @@ final class FetchStrokeRingView: UIView {
         ])
     }
 
+    private var lineWidth: CGFloat { baseLineWidth * CGFloat(style.lineWidthScale) }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        updatePath()
+    }
+
+    private func updatePath() {
         ring.frame = bounds
+        ring.lineWidth = lineWidth
         let radius = (min(bounds.width, bounds.height) - lineWidth) / 2
         guard radius > 0 else { return }
         // Starts at 12 o'clock and runs clockwise.
@@ -74,29 +126,57 @@ final class FetchStrokeRingView: UIView {
     func begin() {
         generation += 1
         isActive = true
+        isShown = false
+        style = FetchStrokeRingStyle.current
         layer.removeAllAnimations()
-        alpha = 1
         ring.removeAllAnimations()
-        setStrokeEnd(Self.holdFraction)
+        alpha = 0
+        updatePath()
+        guard style.appearDelay > 0 else { show(); return }
+        let expected = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + style.appearDelay) { [weak self] in
+            guard let self, self.generation == expected, self.isActive else { return }
+            self.show()
+        }
+    }
+
+    private func show() {
+        isShown = true
+        alpha = 1
+        let hold = CGFloat(style.holdFraction)
+        setStrokeEnd(hold)
         guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let drawDuration = style.fullCircleDuration * style.holdFraction
         let draw = CABasicAnimation(keyPath: "strokeEnd")
         draw.fromValue = 0
-        draw.toValue = Self.holdFraction
-        draw.duration = Self.fullCircleDuration * Double(Self.holdFraction)
-        draw.timingFunction = CAMediaTimingFunction(name: .linear)
+        draw.toValue = hold
+        draw.duration = drawDuration
+        draw.timingFunction = style.drawCurve.timingFunction
         ring.add(draw, forKey: "draw")
+        if style.holdPulse {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.35
+            pulse.duration = 0.5
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.beginTime = ring.convertTime(CACurrentMediaTime(), from: nil) + drawDuration
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            ring.add(pulse, forKey: "pulse")
+        }
     }
 
     func end() {
         guard isActive else { return }
         isActive = false
+        guard isShown else { return }   // finished inside the appear delay: never shown
         let expected = generation
-        let current = CGFloat(ring.presentation()?.strokeEnd ?? Self.holdFraction)
+        let current = CGFloat(ring.presentation()?.strokeEnd ?? CGFloat(style.holdFraction))
         ring.removeAllAnimations()
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.generation == expected else { return }
-            UIView.animate(withDuration: Self.fadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+            UIView.animate(withDuration: self.style.fadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                 self.alpha = 0
             }
         }
@@ -105,8 +185,8 @@ final class FetchStrokeRingView: UIView {
             let close = CABasicAnimation(keyPath: "strokeEnd")
             close.fromValue = current
             close.toValue = 1
-            close.duration = Self.fullCircleDuration * Double(1 - current)
-            close.timingFunction = CAMediaTimingFunction(name: .linear)
+            close.duration = style.fullCircleDuration * Double(1 - current)
+            close.timingFunction = style.closeCurve.timingFunction
             ring.add(close, forKey: "close")
         }
         CATransaction.commit()

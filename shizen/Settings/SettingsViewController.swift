@@ -176,6 +176,7 @@ final class SettingsViewController: UIViewController {
         case gestureCoach
         case verticalOnboarding
         case japaneseTTS
+        case fetchRing
 
         var title: String {
             switch self {
@@ -185,6 +186,7 @@ final class SettingsViewController: UIViewController {
             case .verticalOnboarding: return "Immersion · Swipe-up methods"
             case .textToSpeech: return "Text to Speech"
             case .japaneseTTS: return "Japanese TTS"
+            case .fetchRing: return "Fetch ring"
             case .kanaLearningFlow: return "Kana learning flow"
             case .kanaProgressPath: return "Kana progress path"
             case .kanaProgressGrid: return "Kana progress grid"
@@ -242,6 +244,7 @@ final class SettingsViewController: UIViewController {
             case .verticalOnboarding: return "Your goal · scroll down to a story · scroll down to a clip · promise + reminder"
             case .textToSpeech: return "Stream OpenAI TTS · sentence chunks · lyrics"
             case .japaneseTTS: return "Chirp voices · dictionary playback · latency and cost"
+            case .fetchRing: return "Speaker-button download ring · speed, curve, delay"
             case .kanaLearningFlow: return "Progress tiles · hiragana & katakana lessons · SRS"
             case .kanaProgressPath: return "Row-by-row hiragana lessons · SRS · chart"
             case .kanaProgressGrid: return "Hiragana & katakana heatmaps · 92 squares · size slider"
@@ -299,6 +302,7 @@ final class SettingsViewController: UIViewController {
             case .verticalOnboarding: return "arrow.up.square"
             case .textToSpeech: return "waveform"
             case .japaneseTTS: return "speaker.wave.2"
+            case .fetchRing: return "circle.dashed"
             case .kanaLearningFlow: return "square.grid.2x2"
             case .kanaProgressPath: return "point.topleft.down.curvedto.point.bottomright.up"
             case .kanaProgressGrid: return "square.grid.3x3.fill"
@@ -966,6 +970,7 @@ final class SettingsViewController: UIViewController {
             pushDetailList(title: link.title) { [weak self] in
                 self?.debugItems([
                     .japaneseTTS,
+                    .fetchRing,
                     .gestureCoach,
                     .whatsNew,
                     .onboarding,
@@ -1482,6 +1487,10 @@ final class SettingsViewController: UIViewController {
         case .japaneseTTS:
             #if DEBUG
             navigationController?.pushViewController(JapaneseTTSPlaygroundViewController(), animated: true)
+            #endif
+        case .fetchRing:
+            #if DEBUG
+            navigationController?.pushViewController(FetchRingPlaygroundViewController(), animated: true)
             #endif
         case .mascot:
             navigationController?.pushViewController(

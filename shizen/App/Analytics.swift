@@ -47,6 +47,9 @@ enum Analytics {
         /// One per flashcard session: `mode` (daily/folder), counts of cards, known, missed.
         case flashcardSessionCompleted = "flashcard_session_completed"
         case audioReplayed = "audio_replayed"
+        /// A word's speaker button played: `provider` (chirp/device), `source` (disk/network/device),
+        /// `latency_ms` tap → audio start, `fallback_reason` when Chirp was skipped or failed.
+        case wordPronounced = "word_pronounced"
         case playbackSpeedChanged = "playback_speed_changed"
 
         // Paywall & purchase

@@ -27,21 +27,30 @@ final class ChirpWordPronunciationProvider: WordPronunciationProvider {
         let expression: String?
     }
 
-    func canSpeak(_ request: WordPronunciationRequest) -> Bool {
-        guard !Self.disabledForSession, ProMembership.isPro, LLMGatewayClient.isAvailable else { return false }
-        return !request.reading.isEmpty
-            && request.reading.count <= Self.maxReadingLength
-            && Self.isKana(request.reading)
+    let name = "chirp"
+
+    func ineligibility(for request: WordPronunciationRequest) -> String? {
+        if Self.disabledForSession { return "disabled" }
+        if !ProMembership.isPro { return "not_pro" }
+        if !LLMGatewayClient.isAvailable { return "signed_out" }
+        if request.reading.isEmpty || !Self.isKana(request.reading) { return "no_kana_reading" }
+        if request.reading.count > Self.maxReadingLength { return "too_long" }
+        return nil
     }
 
-    func speak(_ request: WordPronunciationRequest, completion: @escaping (Bool) -> Void) {
+    func speak(
+        _ request: WordPronunciationRequest,
+        loading: @escaping (Bool) -> Void,
+        completion: @escaping (WordPronunciationOutcome) -> Void
+    ) {
         stop()
         let cacheURL = Self.cacheURL(for: request)
         if let data = try? Data(contentsOf: cacheURL) {
-            completion(play(data))
+            completion(play(data) ? .started(source: "disk") : .failed(reason: "playback"))
             return
         }
         let expression = Self.isSendableExpression(request.expression) ? request.expression : nil
+        loading(true)
         task = Task { @MainActor [weak self] in
             do {
                 let data = try await LLMGatewayClient.postData(
@@ -51,12 +60,33 @@ final class ChirpWordPronunciationProvider: WordPronunciationProvider {
                 )
                 guard !Task.isCancelled, let self else { return }
                 Self.store(data, at: cacheURL)
-                completion(self.play(data))
+                loading(false)
+                completion(self.play(data) ? .started(source: "network") : .failed(reason: "playback"))
             } catch {
-                if case LLMGatewayError.httpStatus(503) = error { Self.disabledForSession = true }
                 guard !Task.isCancelled else { return }
-                completion(false)
+                loading(false)
+                completion(.failed(reason: Self.reason(for: error)))
             }
+        }
+    }
+
+    private static func reason(for error: Error) -> String {
+        switch error {
+        case LLMGatewayError.httpStatus(503):
+            disabledForSession = true
+            return "disabled"
+        case LLMGatewayError.httpStatus(429): return "rate_limited"
+        case LLMGatewayError.httpStatus(let status): return "http_\(status)"
+        case LLMGatewayError.upstream: return "upstream"
+        case LLMGatewayError.unauthorized, LLMGatewayError.notSignedIn: return "unauthorized"
+        case LLMGatewayError.invalidRequest: return "invalid_request"
+        case let urlError as URLError:
+            switch urlError.code {
+            case .timedOut: return "timeout"
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: return "offline"
+            default: return "network"
+            }
+        default: return "other"
         }
     }
 

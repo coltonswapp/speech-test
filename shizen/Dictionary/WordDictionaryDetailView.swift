@@ -12,6 +12,8 @@ import UIKit
 final class WordDictionaryDetailView: UIView {
 
     private let wordPronouncer = WordPronouncer()
+    private lazy var speakWordFetchRing = FetchStrokeRingView(color: Self.audioGlyphColor)
+    private lazy var speakDictionaryFormFetchRing = FetchStrokeRingView(color: Self.audioGlyphColor, lineWidth: 2)
     /// Kana reading the speaker button says (falls back to the surface when there is none).
     private var speechText = ""
     /// Written form for the same word; providers may use it alongside the reading.
@@ -2065,6 +2067,7 @@ final class WordDictionaryDetailView: UIView {
             accessibilityLabel: "Speak word"
         )
         speakWordButton.addTarget(self, action: #selector(speakWordTapped), for: .touchUpInside)
+        speakWordFetchRing.attach(to: speakWordButton)
 
         wordActionsStack.axis = .horizontal
         wordActionsStack.alignment = .center
@@ -2592,6 +2595,7 @@ final class WordDictionaryDetailView: UIView {
             size: Self.compactAudioButtonSize
         )
         speakDictionaryFormButton.addTarget(self, action: #selector(speakDictionaryFormTapped), for: .touchUpInside)
+        speakDictionaryFormFetchRing.attach(to: speakDictionaryFormButton)
         speakDictionaryFormButton.setContentHuggingPriority(.required, for: .horizontal)
         speakDictionaryFormButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         dictionaryFormActionsColumn.clipsToBounds = false
@@ -2651,7 +2655,10 @@ final class WordDictionaryDetailView: UIView {
 #if DEBUG
         if speakWithTTSExperiment(expression: speechExpression, reading: speechText) { return }
 #endif
-        wordPronouncer.speak(expression: speechExpression, reading: speechText)
+        let ring = speakWordFetchRing
+        wordPronouncer.speak(expression: speechExpression, reading: speechText) { loading in
+            loading ? ring.begin() : ring.end()
+        }
     }
 
     @objc private func speakDictionaryFormTapped() {
@@ -2659,7 +2666,10 @@ final class WordDictionaryDetailView: UIView {
 #if DEBUG
         if speakWithTTSExperiment(expression: shown.form, reading: shown.kana.isEmpty ? shown.form : shown.kana) { return }
 #endif
-        wordPronouncer.speak(expression: shown.form, reading: shown.kana.isEmpty ? shown.form : shown.kana)
+        let ring = speakDictionaryFormFetchRing
+        wordPronouncer.speak(expression: shown.form, reading: shown.kana.isEmpty ? shown.form : shown.kana) { loading in
+            loading ? ring.begin() : ring.end()
+        }
     }
 
 #if DEBUG

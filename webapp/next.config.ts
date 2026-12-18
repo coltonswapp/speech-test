@@ -11,9 +11,13 @@ const nextConfig: NextConfig = {
     root: path.resolve(__dirname),
   },
   serverExternalPackages: ["@ffmpeg-installer/ffmpeg", "kuromoji"],
-  // kuromoji loads its IPADIC files from disk at runtime.
+  // kuromoji loads its IPADIC files from disk at runtime. Glob the real
+  // .pnpm path: node_modules/kuromoji is a pnpm symlink, and Vercel rejects
+  // functions that list files inside a symlinked directory.
   outputFileTracingIncludes: {
-    "/api/site/scenes": ["./node_modules/kuromoji/dict/**/*"],
+    "/api/site/scenes": [
+      "./node_modules/.pnpm/kuromoji@*/node_modules/kuromoji/dict/*.dat.gz",
+    ],
   },
 };
 

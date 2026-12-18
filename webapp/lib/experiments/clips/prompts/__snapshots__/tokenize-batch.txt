@@ -11,6 +11,13 @@ Keep the colloquial explanatory ending ん + です/だ glued together as one to
 Split standalone particles, nouns, and punctuation when that helps lookup.
 Keep punctuation as separate tokens when present.
 Punctuation (、 。 ， ． , . ！ ？ ! ? … ・ etc.) is always a hard token boundary. NEVER keep words on both sides of a comma or period in one token (e.g. え、いいん must be え and いいん, not one token).
+Prefer the largest unit a learner would look up or tap as one word; split only where the parts are separate words. Keep together:
+- a verb or adjective with all its endings and auxiliaries (食べたくない, 振り返ってみる, 待っていました, 分からなかった)
+- a na-adjective or adverb with its な or に (衝撃的な, 絶対に, 非常に)
+- です or ます with a following question か (ですか, ますか), and sentence-final particle clusters (よね, かな, よな)
+- a noun with a suffix such as たち, さん, 様 or 的 (選手たち, 皆さん)
+- a compound noun normally written as one word (記念写真, 時刻表, 注意喚起)
+Still split particles from the word before them (駅 + の, 先 + は), but keep a compound particle such as には, では or とは as one token.
 
 Each token is an object {"text", "reading"}. "text" is the verbatim surface as described above. "reading" is the token's pronunciation in kana exactly as it is spoken in this sentence:
 - Hiragana for native and Sino-Japanese words (今日 → きょう, 分からなくて → わからなくて); katakana surfaces may keep katakana.

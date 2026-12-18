@@ -1,8 +1,8 @@
 {
   "translate": 1,
   "level": 1,
-  "feed": 1,
-  "tokenize": 1,
-  "tokenizeBatch": 1,
+  "feed": 2,
+  "tokenize": 2,
+  "tokenizeBatch": 2,
   "tag": 1
 }

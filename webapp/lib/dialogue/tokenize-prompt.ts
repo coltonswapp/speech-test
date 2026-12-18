@@ -9,7 +9,7 @@ import type { GeminiThinkingLevel } from "@/lib/gemini/text-model";
  * get this version with each prompt (clip-agent-processing-plan.md); the clip
  * prompt snapshot test pins the text.
  */
-export const TOKENIZE_PROMPT_VERSION = 1;
+export const TOKENIZE_PROMPT_VERSION = 2;
 
 /** Thinking level for tokenize calls; geminiThinkingConfig adapts it per model. */
 export const TOKENIZE_THINKING_LEVEL: GeminiThinkingLevel = "low";
@@ -29,6 +29,18 @@ Split standalone particles, nouns, and punctuation when that helps lookup.
 Keep punctuation as separate tokens when present.
 Punctuation (、 。 ， ． , . ！ ？ ! ? … ・ etc.) is always a hard token boundary. NEVER keep words on both sides of a comma or period in one token (e.g. え、いいん must be え and いいん, not one token).`;
 
+// Not in the app's copy above. Coding agents split finer than Gemini
+// (選手 + たち, 絶対 + に, です + か, 記念 + 写真); this asks every model for
+// the bigger, learner-sized units Gemini mostly gives already.
+const UNIT_INSTRUCTIONS = `
+Prefer the largest unit a learner would look up or tap as one word; split only where the parts are separate words. Keep together:
+- a verb or adjective with all its endings and auxiliaries (食べたくない, 振り返ってみる, 待っていました, 分からなかった)
+- a na-adjective or adverb with its な or に (衝撃的な, 絶対に, 非常に)
+- です or ます with a following question か (ですか, ますか), and sentence-final particle clusters (よね, かな, よな)
+- a noun with a suffix such as たち, さん, 様 or 的 (選手たち, 皆さん)
+- a compound noun normally written as one word (記念写真, 時刻表, 注意喚起)
+Still split particles from the word before them (駅 + の, 先 + は), but keep a compound particle such as には, では or とは as one token.`;
+
 // Readings feed the forced aligner (KA-5): it needs the pronunciation as
 // spoken, which the surface alone cannot give for numerals and names.
 const READING_INSTRUCTIONS = `
@@ -46,7 +58,7 @@ const RETRY_SUFFIX = `
 CRITICAL: Copy tokens exactly from the input string. For 歩いて use 歩いて or 歩い and て in Japanese script — never invent arui, aruite, or te in Latin letters. Latin/digits are allowed only when copied exactly from the input (e.g. ATM).`;
 
 export function buildTokenizePrompt(text: string, isRetry: boolean): string {
-  const base = `${INSTRUCTIONS_TEXT}${READING_INSTRUCTIONS}`;
+  const base = `${INSTRUCTIONS_TEXT}${UNIT_INSTRUCTIONS}${READING_INSTRUCTIONS}`;
   return isRetry
     ? `${base}${RETRY_SUFFIX}\n\nInput:\n${text}`
     : `${base}\n\nInput:\n${text}`;
@@ -58,11 +70,11 @@ export function buildTokenizePrompt(text: string, isRetry: boolean): string {
  * because Gemini segments a line differently when it sees its neighbours; the
  * clip agent evaluation measures whether this format does the same.
  */
-export const TOKENIZE_BATCH_PROMPT_VERSION = 1;
+export const TOKENIZE_BATCH_PROMPT_VERSION = 2;
 
 export function buildTokenizeBatchPrompt(lines: string[]): string {
   const numbered = lines.map((text, i) => `[${i}] ${text}`).join("\n");
-  return `${INSTRUCTIONS_TEXT}${READING_INSTRUCTIONS}
+  return `${INSTRUCTIONS_TEXT}${UNIT_INSTRUCTIONS}${READING_INSTRUCTIONS}
 
 Below are several separate inputs, numbered [0] to [${lines.length - 1}]. Segment each one on its own, exactly as if it were the only input: never merge, split or reorder inputs, and never let one input change how you segment another.
 Return a JSON object {"lines": [{"line": <the input number>, "tokens": [...]}]} with one item per input, where "tokens" is exactly the array you would return for that input alone.

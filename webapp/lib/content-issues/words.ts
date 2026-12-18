@@ -18,7 +18,14 @@ export const WORD_REASONS = ["pitch", "reading", "unnatural", "other"] as const;
 export const WORD_STATUSES = ["open", "resolved", "wontfix", "duplicate"] as const;
 export type WordStatus = (typeof WORD_STATUSES)[number];
 
-export type WordOverride = { text: string | null; yomigana: string | null; revision: number; updatedAt: string | null };
+/** `take` > 0 re-rolls the clip for the same input ("Regenerate take"). */
+export type WordOverride = {
+  text: string | null;
+  yomigana: string | null;
+  take: number;
+  revision: number;
+  updatedAt: string | null;
+};
 
 export type WordIssueRow = {
   key: string;
@@ -88,6 +95,7 @@ export function parseWordIssue(id: string, data: FirebaseFirestore.DocumentData)
         ? {
             text: str(override.text),
             yomigana: str(override.yomigana),
+            take: typeof override.take === "number" ? override.take : 0,
             revision: typeof override.revision === "number" ? override.revision : 0,
             updatedAt: timestampIso(override.updatedAt),
           }
@@ -163,6 +171,8 @@ export const wordUpdate = z.object({
     })
     .nullable()
     .optional(),
+  /** New clip for the same input; keeps any text/pitch override. */
+  regenerate: z.literal(true).optional(),
 });
 
 export async function updateWordIssue(key: string, update: z.output<typeof wordUpdate>, editor: string) {
@@ -175,23 +185,42 @@ export async function updateWordIssue(key: string, update: z.output<typeof wordU
       patch.status = update.status;
       patch.statusUpdatedAt = FieldValue.serverTimestamp();
     }
+    const current = (doc.get("override") ?? {}) as Record<string, unknown>;
+    const previousRevision = typeof current.revision === "number" ? current.revision : 0;
+    const previousTake = typeof current.take === "number" ? current.take : 0;
+    let next: { text: string | null; yomigana: string | null; take: number } | undefined;
+
     if (update.override === null) {
-      patch.hasOverride = false;
-      patch.override = FieldValue.delete();
+      // Clearing the fix keeps any re-roll so the word doesn't fall back to the clip that was rejected.
+      next = { text: null, yomigana: null, take: previousTake };
     } else if (update.override) {
       const text = update.override.text || null;
       const yomigana = update.override.yomigana || null;
       if (yomigana && !KANA.test(yomigana.replace(/[\^!]/g, ""))) throw new AttemptError("Yomigana needs kana", 400);
       if (!text && !yomigana) throw new AttemptError("Set text, yomigana, or both", 400);
-      const previous = doc.get("override.revision");
-      patch.hasOverride = true;
-      patch.override = {
-        text,
-        yomigana,
-        revision: (typeof previous === "number" ? previous : 0) + 1,
-        updatedAt: FieldValue.serverTimestamp(),
-        updatedBy: editor,
+      next = { text, yomigana, take: previousTake };
+    }
+    if (update.regenerate) {
+      next = {
+        text: next ? next.text : str(current.text),
+        yomigana: next ? next.yomigana : str(current.yomigana),
+        take: previousTake + 1,
       };
+    }
+
+    if (next) {
+      if (!next.text && !next.yomigana && !next.take) {
+        patch.hasOverride = false;
+        patch.override = FieldValue.delete();
+      } else {
+        patch.hasOverride = true;
+        patch.override = {
+          ...next,
+          revision: previousRevision + 1,
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedBy: editor,
+        };
+      }
     }
     tx.update(ref, patch);
   });

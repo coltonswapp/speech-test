@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ExternalLinkIcon, Loader2Icon } from "lucide-react";
+import { ExternalLinkIcon, Loader2Icon, RefreshCwIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -82,6 +82,8 @@ export function WordIssue({ issue }: { issue: Detail }) {
   }
 
   const canSave = Boolean(text.trim() || yomigana.trim());
+  const hasFix = Boolean(issue.override?.text || issue.override?.yomigana);
+  const take = issue.override?.take ?? 0;
 
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -172,7 +174,9 @@ export function WordIssue({ issue }: { issue: Detail }) {
           {issue.override ? (
             <p className="rounded-md bg-muted/40 px-3 py-2 text-sm" lang="ja">
               Live override (rev {issue.override.revision}):{" "}
-              {[issue.override.text, display(issue.override.yomigana)].filter(Boolean).join(" · ")}
+              {[issue.override.text, display(issue.override.yomigana), take ? `take ${take + 1}` : null]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           ) : null}
 
@@ -217,13 +221,24 @@ export function WordIssue({ issue }: { issue: Detail }) {
               {busy === "save" ? <Loader2Icon className="animate-spin" /> : null}
               Save fix and resolve
             </Button>
-            {issue.override ? (
+            {hasFix ? (
               <Button variant="outline" disabled={busy !== null} onClick={() => patch({ override: null }, "clear")}>
                 {busy === "clear" ? <Loader2Icon className="animate-spin" /> : null}
                 Remove override
               </Button>
             ) : null}
           </div>
+        </IssuePanel>
+
+        <IssuePanel title="Regenerate take">
+          <p className="text-xs text-muted-foreground">
+            Same text and pitch, new recording. Use it when the input is right but Chirp&apos;s read sounds off.
+            {take ? ` This word is on take ${take + 1}.` : ""}
+          </p>
+          <Button variant="outline" disabled={busy !== null} onClick={() => patch({ regenerate: true }, "regenerate")}>
+            {busy === "regenerate" ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+            Regenerate take
+          </Button>
         </IssuePanel>
 
         <IssuePanel title="Status">

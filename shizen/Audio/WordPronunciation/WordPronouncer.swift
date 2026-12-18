@@ -88,6 +88,19 @@ final class WordPronouncer {
         })
     }
 
+    /// True when a tap on this word would use a cloud voice (drives the long-press menu).
+    func usesCloudVoice(for request: WordPronunciationRequest) -> Bool {
+        remoteProviders.contains { $0.ineligibility(for: request) == nil }
+    }
+
+    /// Long-press "Play with iPhone voice".
+    func speakOnDevice(_ request: WordPronunciationRequest) {
+        stop()
+        let id = UUID()
+        currentRequestID = id
+        speakOnDevice(request, id: id, tappedAt: CACurrentMediaTime(), fallbackReason: "user_choice")
+    }
+
     func stop() {
         currentRequestID = nil
         endLoading()

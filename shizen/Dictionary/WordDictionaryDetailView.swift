@@ -15,9 +15,9 @@ final class WordDictionaryDetailView: UIView {
     private lazy var speakWordFetchRing = FetchStrokeRingView(color: Self.audioGlyphColor)
     private lazy var speakDictionaryFormFetchRing = FetchStrokeRingView(color: Self.audioGlyphColor, lineWidth: 2)
     /// Kana reading the speaker button says (falls back to the surface when there is none).
-    private var speechText = ""
+    private var speechText = "" { didSet { refreshSpeakerMenus() } }
     /// Written form for the same word; providers may use it alongside the reading.
-    private var speechExpression = ""
+    private var speechExpression = "" { didSet { refreshSpeakerMenus() } }
 
     private let contentStack = UIStackView()
 
@@ -45,7 +45,7 @@ final class WordDictionaryDetailView: UIView {
     )
     private let dividerBeforeDictionaryForm = WordDictionaryDetailView.makeHairlineDivider()
     /// What the section shows, kept so a Dynamic Type change can re-render the ruby.
-    private var shownDictionaryForm: (form: String, kana: String, romaji: String)?
+    private var shownDictionaryForm: (form: String, kana: String, romaji: String)? { didSet { refreshSpeakerMenus() } }
     /// Why a kana word got this entry (usually written in kana, pinned) or none (depends on context).
     private let lookupNoteLabel = UILabel()
     /// Names the tapped form (Polite past, Te-form, …) when the headword stays as tapped.
@@ -2650,6 +2650,19 @@ final class WordDictionaryDetailView: UIView {
     }
 
     // MARK: - Actions
+
+    /// Long-press menus (iPhone voice / "Sounds wrong?"). Nil when the word plays on-device anyway.
+    private func refreshSpeakerMenus() {
+        speakWordButton.menu = WordPronunciationMenu.make(
+            expression: speechExpression, reading: speechText, pronouncer: wordPronouncer, anchor: speakWordButton
+        )
+        speakDictionaryFormButton.menu = shownDictionaryForm.flatMap { shown in
+            WordPronunciationMenu.make(
+                expression: shown.form, reading: shown.kana.isEmpty ? shown.form : shown.kana,
+                pronouncer: wordPronouncer, anchor: speakDictionaryFormButton
+            )
+        }
+    }
 
     @objc private func speakWordTapped() {
 #if DEBUG

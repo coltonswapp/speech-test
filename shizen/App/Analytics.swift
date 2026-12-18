@@ -50,6 +50,8 @@ enum Analytics {
         /// A word's speaker button played: `provider` (chirp/device), `source` (disk/network/device),
         /// `latency_ms` tap → audio start, `fallback_reason` when Chirp was skipped or failed.
         case wordPronounced = "word_pronounced"
+        /// Long-press "Sounds wrong?" on a Chirp word: `reasons` (pitch/reading/unnatural/other).
+        case wordPronunciationReported = "word_pronunciation_reported"
         case playbackSpeedChanged = "playback_speed_changed"
 
         // Paywall & purchase

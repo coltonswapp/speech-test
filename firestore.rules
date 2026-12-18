@@ -48,6 +48,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Word pronunciation issues, their reports and per-user rate counters.
+    // Written by the LLM gateway (Admin SDK), read and resolved by Studio.
+    match /pronunciationIssues/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /pronunciationReportRate/{document=**} {
+      allow read, write: if false;
+    }
+
     match /users/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
 

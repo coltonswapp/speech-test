@@ -116,6 +116,29 @@ enum LLMGatewayClient {
         }
     }
 
+    /// POST returning the raw response body (e.g. `v1/tts` audio). `timeout` caps each attempt.
+    static func postData<Body: Encodable>(_ path: String, body: Body, timeout: TimeInterval? = nil) async throws -> Data {
+        try await requestData(path, method: "POST", body: try JSONEncoder().encode(body), timeout: timeout)
+    }
+
+    /// POST that hands back the HTTP response too (for `ETag`) and accepts `304 Not Modified`
+    /// when `ifNoneMatch` is set.
+    static func postConditional<Body: Encodable>(
+        _ path: String,
+        body: Body,
+        ifNoneMatch: String?,
+        timeout: TimeInterval? = nil
+    ) async throws -> (data: Data, response: HTTPURLResponse) {
+        let headers = ifNoneMatch.map { ["If-None-Match": $0] } ?? [:]
+        do {
+            return try await performRequest(path, method: "POST", query: [:], body: try JSONEncoder().encode(body),
+                                            timeout: timeout, headers: headers, acceptNotModified: ifNoneMatch != nil)
+        } catch {
+            reportFailure(error, path: path)
+            throw error
+        }
+    }
+
     /// Vote on a generate response. Failures are swallowed so the thumb can stay selected.
     static func postFeedback(
         _ receipt: LLMFeedbackReceipt,
@@ -163,10 +186,11 @@ enum LLMGatewayClient {
         _ path: String,
         method: String,
         query: [String: String] = [:],
-        body: Data?
+        body: Data?,
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
         do {
-            return try await performRequest(path, method: method, query: query, body: body)
+            return try await performRequest(path, method: method, query: query, body: body, timeout: timeout).data
         } catch {
             reportFailure(error, path: path)
             throw error
@@ -201,8 +225,11 @@ enum LLMGatewayClient {
         _ path: String,
         method: String,
         query: [String: String],
-        body: Data?
-    ) async throws -> Data {
+        body: Data?,
+        timeout: TimeInterval?,
+        headers: [String: String] = [:],
+        acceptNotModified: Bool = false
+    ) async throws -> (data: Data, response: HTTPURLResponse) {
         guard let baseURL else { throw LLMGatewayError.notConfigured }
         guard let user = Auth.auth().currentUser, !user.isAnonymous else {
             throw LLMGatewayError.notSignedIn
@@ -215,16 +242,16 @@ enum LLMGatewayClient {
         guard let url = components?.url else { throw LLMGatewayError.invalidRequest("Bad gateway URL") }
 
         let token = try await user.getIDToken()
-        var (data, http) = try await send(url: url, method: method, body: body, token: token)
+        var (data, http) = try await send(url: url, method: method, body: body, token: token, timeout: timeout, headers: headers)
         if http.statusCode == 401 {
             let refreshed = try await user.getIDToken(forcingRefresh: true)
-            (data, http) = try await send(url: url, method: method, body: body, token: refreshed)
+            (data, http) = try await send(url: url, method: method, body: body, token: refreshed, timeout: timeout, headers: headers)
         }
 
-        guard (200...299).contains(http.statusCode) else {
+        guard (200...299).contains(http.statusCode) || (acceptNotModified && http.statusCode == 304) else {
             throw gatewayError(status: http.statusCode, data: data)
         }
-        return data
+        return (data, http)
     }
 
     private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data, path: String) throws -> Response {
@@ -273,8 +300,12 @@ enum LLMGatewayClient {
         return LLMGeneratePayload(result: result, model: model, usage: usage, feedback: feedback)
     }
 
-    private static func send(url: URL, method: String, body: Data?, token: String) async throws -> (Data, HTTPURLResponse) {
+    private static func send(
+        url: URL, method: String, body: Data?, token: String, timeout: TimeInterval?, headers: [String: String] = [:]
+    ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

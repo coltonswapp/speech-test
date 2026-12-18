@@ -21,7 +21,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = (scene as? UIWindowScene) else { return }
         window = UIWindow(windowScene: windowScene)
 
-        let root = UINavigationController(rootViewController: MainViewController())
+        let initialViewController: UIViewController
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--japanese-tts-playground") {
+            initialViewController = JapaneseTTSPlaygroundViewController()
+        } else {
+            initialViewController = MainViewController()
+        }
+        #else
+        initialViewController = MainViewController()
+        #endif
+        let root = UINavigationController(rootViewController: initialViewController)
         window?.rootViewController = root
         window?.makeKeyAndVisible()
         #if DEBUG

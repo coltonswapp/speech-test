@@ -17,6 +17,8 @@ import { createGeminiClient, UpstreamError } from "./gemini.js";
 import { recordLessonFeedback } from "./lesson-feedback.js";
 import { recordLessonReport } from "./lesson-report.js";
 import { log, userHash } from "./log.js";
+import { recordPronunciationReport } from "./pronunciation.js";
+import { describeSynthesis, pronounce, parseTtsInput, TtsError } from "./tts.js";
 import { featuresRanked, isUsagePeriod, readUsage, recordUsage } from "./usage.js";
 import { InputError, isObject, type Body } from "./validate.js";
 
@@ -219,6 +221,79 @@ app.post("/v1/lesson-report", ...feedbackMiddleware, async (c) => {
   try {
     await recordLessonReport(c.get("uid"), body, feedbackRetentionDays);
     return c.json({ ok: true });
+  } catch (err) {
+    if (err instanceof FeedbackError) {
+      return c.json({ error: err.code, detail: err.detail }, err.status);
+    }
+    throw err;
+  }
+});
+
+/**
+ * Word pronunciation audio (MP3). Body `{ reading, expression?, ambiguous? }`.
+ * Pro gating is client-side for now (no server entitlement yet); the per-uid caps in
+ * tts.ts and the bucket cache bound the spend.
+ */
+app.post(
+  "/v1/tts",
+  requireFirebaseUser,
+  bodyLimit({
+    maxSize: 4 * 1024,
+    onError: (c) => c.json({ error: "invalid_request", detail: "body too large" }, 413),
+  }),
+  async (c) => {
+    const startedAt = Date.now();
+    try {
+      const input = parseTtsInput(await c.req.json().catch(() => null));
+      const result = await pronounce(c.get("uid"), input, c.req.header("If-None-Match"));
+      log("INFO", "tts ok", {
+        user: userHash(c.get("uid")),
+        cache: result.notModified ? "not_modified" : result.cache,
+        voice: result.voice,
+        text: result.text,
+        yomigana: result.yomigana,
+        chars: [...result.text].length,
+        bytes: result.notModified ? 0 : result.audio.length,
+        latencyMs: Date.now() - startedAt,
+      });
+      if (result.notModified) {
+        return c.body(null, 304, { ETag: result.etag });
+      }
+      return c.body(new Uint8Array(result.audio), 200, {
+        "Content-Type": "audio/mpeg",
+        "Cache-Control": "private, no-cache",
+        ETag: result.etag,
+        "X-TTS-Cache": result.cache,
+      });
+    } catch (err) {
+      if (err instanceof TtsError) {
+        log(err.status >= 500 ? "ERROR" : "WARNING", "tts failed", {
+          user: userHash(c.get("uid")),
+          code: err.code,
+          detail: err.detail,
+          latencyMs: Date.now() - startedAt,
+        });
+        return c.json({ error: err.code, detail: err.detail }, err.status);
+      }
+      throw err;
+    }
+  },
+);
+
+/**
+ * "Sounds wrong" on a word's audio. Body `{ reportId, reading, expression?, reasons[], note? }`.
+ * Reports group into one `pronunciationIssues` document per word (see pronunciation.ts).
+ */
+app.post("/v1/tts/report", ...feedbackMiddleware, async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "invalid_json" }, 400);
+  }
+  try {
+    const result = await recordPronunciationReport(c.get("uid"), body, feedbackRetentionDays, describeSynthesis);
+    return c.json({ ok: true, ...result });
   } catch (err) {
     if (err instanceof FeedbackError) {
       return c.json({ error: err.code, detail: err.detail }, err.status);

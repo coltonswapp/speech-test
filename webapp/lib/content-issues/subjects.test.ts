@@ -9,6 +9,12 @@ import {
 } from "./subjects";
 
 describe("parseIssueRef", () => {
+  it("accepts a word pronunciation issue id and path", () => {
+    const expected = { subject: "word" as const, key: "w_0123456789abcdef0123456789abcdef" };
+    assert.deepEqual(parseIssueRef(`word-${expected.key}`), expected);
+    assert.deepEqual(parseIssueRef(`/content/issues/word-${expected.key}`), expected);
+  });
+
   it("accepts a clip issue id, feedback id, path, and absolute URL", () => {
     const key = "cfb_rmhDq5Yj9HtA";
     const expected = { subject: "clip" as const, key };

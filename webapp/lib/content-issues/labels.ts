@@ -13,6 +13,14 @@ export const CLIP_REASON_LABELS: Record<ClipFeedbackReason, string> = {
   other: "Something else",
 };
 
+/** Same wording as the app's long-press menu (WordPronunciationMenu.swift). */
+export const WORD_REASON_LABELS: Record<string, string> = {
+  pitch: "Wrong pitch accent",
+  reading: "Wrong reading",
+  unnatural: "Sounds unnatural",
+  other: "Something else",
+};
+
 export const ISSUE_STATUS_LABELS: Record<ClipFeedbackStatus, string> = {
   open: "Open",
   resolved: "Resolved",
@@ -23,12 +31,15 @@ export const ISSUE_STATUS_LABELS: Record<ClipFeedbackStatus, string> = {
 export const ISSUE_SUBJECT_LABELS: Record<IssueSubject, string> = {
   clip: "Clip",
   scene: "Scene",
+  word: "Word",
 };
 
 /** A clip reason or a scene category, whichever the issue carries. */
 export function issueReasonLabel(subject: IssueSubject, reason: string): string {
   const labels: Record<string, string> =
-    subject === "clip" ? CLIP_REASON_LABELS : (lessonReportCategoryLabels as Record<LessonReportCategory, string>);
+    subject === "clip" ? CLIP_REASON_LABELS
+    : subject === "word" ? WORD_REASON_LABELS
+    : (lessonReportCategoryLabels as Record<LessonReportCategory, string>);
   return labels[reason] ?? reason;
 }
 

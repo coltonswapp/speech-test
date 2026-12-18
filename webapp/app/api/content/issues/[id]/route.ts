@@ -6,6 +6,7 @@ import { attemptErrorResponse, studioRequester } from "@/lib/clip-agent/route-he
 import { CLIP_AGENT_OUTCOMES } from "@/lib/clip-agent/schema";
 import { finishScene, publishedScene, recoverSceneAttempt, sceneDetail, startScene } from "@/lib/content-issues/scenes";
 import { parseIssueId, type IssueSubject } from "@/lib/content-issues/subjects";
+import { updateWordIssue, wordDetail, wordUpdate } from "@/lib/content-issues/words";
 
 type Context = { params: Promise<{ id: string }> };
 const attemptId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -50,6 +51,12 @@ const handlers: Record<IssueSubject, {
       return finishAttempt({ ...body, feedbackId: id });
     },
   },
+  word: {
+    get: (id) => wordDetail(id),
+    async act() {
+      throw new AttemptError("Agents don't handle word issues yet. Use PATCH to set status or an override.", 400);
+    },
+  },
   scene: {
     get: (id, published) => published ? publishedScene(id) : sceneDetail(id),
     act(id, body, requester) {
@@ -87,5 +94,20 @@ export async function POST(request: NextRequest, context: Context) {
     return NextResponse.json(await handler.act(key, parsed.data, await studioRequester(request)));
   } catch (error) {
     return attemptErrorResponse(error, "issue action");
+  }
+}
+
+/** Word issues only: `{ status?, override? }`. `override: null` clears it. */
+export async function PATCH(request: NextRequest, context: Context) {
+  try {
+    const { subject, key } = await requireIssue(context);
+    if (subject !== "word") throw new AttemptError("Only word issues can be edited here", 400);
+    const parsed = wordUpdate.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      throw new AttemptError(parsed.error.issues[0]?.message ?? "Invalid update", 400);
+    }
+    return NextResponse.json(await updateWordIssue(key, parsed.data, await studioRequester(request)));
+  } catch (error) {
+    return attemptErrorResponse(error, "update word issue");
   }
 }

@@ -7,9 +7,10 @@ import { listClipFeedback } from "@/lib/clip-feedback/admin";
 import { clipAttemptSummaries } from "@/lib/clip-agent/store";
 import { getFirebaseAdminStatus, getUsageFirestore } from "@/lib/usage/firebase-admin";
 import { parseLessonReportEntry } from "@/lib/lesson-reports/types";
+import { listWordIssues, type WordIssueRow } from "./words";
 
 const cursorSchema = z.string()
-  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{9}Z\|(clip|scene)\|[a-zA-Z0-9_-]{1,128}$/)
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{9}Z\|(clip|scene|word)\|[a-zA-Z0-9_-]{1,128}$/)
   .refine(value => {
     const seconds = value.slice(0, 19);
     const time = new Date(seconds + "Z");
@@ -45,6 +46,32 @@ type SceneRow = {
   resolvedAt: string | null;
   reporterUserId: string | null;
 };
+
+function cursorTimestamp(time: Timestamp): string {
+  return new Date(time.seconds * 1000).toISOString().slice(0, 19) +
+    "." + String(time.nanoseconds).padStart(9, "0") + "Z";
+}
+
+type WordQueueRow = Omit<SceneRow, "subject"> & { subject: "word" };
+
+function mapWordRow(row: WordIssueRow): WordQueueRow {
+  const count = row.reportCount === 1 ? "1 report" : `${row.reportCount} reports`;
+  return {
+    key: row.key,
+    timestamp: row.lastReportedTimestamp ? cursorTimestamp(row.lastReportedTimestamp) : "0000-00-00T00:00:00.000000000Z",
+    id: "word-" + row.key,
+    subject: "word",
+    title: row.expression && row.expression !== row.reading ? `${row.expression}（${row.reading}）` : row.reading,
+    location: [count, row.override ? "override set" : null, row.lastSentText ? `sent ${row.lastSentText}` : null]
+      .filter(Boolean).join(" · "),
+    reasons: row.reasons,
+    status: row.status,
+    note: row.lastNote,
+    createdAt: row.createdAt ?? "",
+    resolvedAt: row.status !== "open" ? row.statusUpdatedAt : null,
+    reporterUserId: null,
+  };
+}
 
 function mapSceneDoc(doc: FirebaseFirestore.QueryDocumentSnapshot): SceneRow {
   const row = parseLessonReportEntry(doc.id, doc.data());
@@ -99,7 +126,7 @@ async function listScenes(q: z.output<typeof issueQuery>) {
 
 async function withAttemptState<T extends {
   key: string;
-  subject: "clip" | "scene";
+  subject: "clip" | "scene" | "word";
   status: string | null;
 }>(rows: T[], preloadedScenes?: Map<string, AttemptSummary[]>) {
   const clipIds = rows.filter(row => row.subject === "clip").map(row => row.key);
@@ -113,7 +140,8 @@ async function withAttemptState<T extends {
       ? new Map([...preloadedScenes, ...scenes])
       : scenes;
     return rows.map(row => {
-      const attempts = (row.subject === "clip" ? clips : sceneAttempts).get(row.key) ?? [];
+      // Agents don't work word issues (yet), so they never carry attempts.
+      const attempts = row.subject === "word" ? [] : (row.subject === "clip" ? clips : sceneAttempts).get(row.key) ?? [];
       const state = issueAttemptState(attempts);
       return {
         ...row,
@@ -128,9 +156,11 @@ async function withAttemptState<T extends {
   }
 }
 
+const subjectOrder = { clip: 0, scene: 1, word: 2 } as const;
+
 export async function listIssues(q: z.output<typeof issueQuery>) {
   async function scenePage() {
-    if (q.subject === "clip" || q.status === "duplicate") return { rows: [] as SceneRow[], warning: null };
+    if (q.subject === "clip" || q.subject === "word" || q.status === "duplicate") return { rows: [] as SceneRow[], warning: null };
     if (!getFirebaseAdminStatus().ok) {
       return { rows: [] as SceneRow[], warning: "Scene reports unavailable. Firebase Admin is not configured." };
     }
@@ -145,8 +175,32 @@ export async function listIssues(q: z.output<typeof issueQuery>) {
 
   const review = q.status === "needs_review";
   const boundary = q.cursor ? unpack(q.cursor) : undefined;
-  const [clips, scenes] = await Promise.all([
-    q.subject === "scene" ? [] : listClipFeedback({
+
+  async function wordPage() {
+    if ((q.subject !== "all" && q.subject !== "word") || review) return { rows: [] as WordQueueRow[], warning: null };
+    if (!getFirebaseAdminStatus().ok) {
+      return { rows: [] as WordQueueRow[], warning: "Word reports unavailable. Firebase Admin is not configured." };
+    }
+    try {
+      let before: { time: Timestamp; id?: string } | undefined;
+      if (boundary) {
+        const seconds = Date.parse(boundary.timestamp.slice(0, 19) + "Z") / 1000;
+        before = {
+          time: new Timestamp(seconds, Number(boundary.timestamp.slice(20, 29))),
+          id: boundary.subject === "word" ? boundary.id : undefined,
+        };
+      }
+      const status = q.status === "all" ? "all" : (q.status as "open" | "resolved" | "wontfix" | "duplicate");
+      const rows = await listWordIssues({ status, before, limit: size + 1 });
+      return { rows: rows.map(mapWordRow), warning: null };
+    } catch (error) {
+      console.warn("Unable to list word reports", error);
+      return { rows: [] as WordQueueRow[], warning: "Word reports are temporarily unavailable." };
+    }
+  }
+
+  const [clips, scenes, words] = await Promise.all([
+    q.subject === "scene" || q.subject === "word" ? [] : listClipFeedback({
       status:
         q.status === "all" ? "issues"
         : q.status === "resolved" || q.status === "wontfix" || q.status === "duplicate" ? q.status
@@ -155,11 +209,12 @@ export async function listIssues(q: z.output<typeof issueQuery>) {
       before: boundary && {
         timestamp: boundary.timestamp.slice(0, 26) + "Z",
         id: boundary.subject === "clip" ? boundary.id : undefined,
-        inclusive: boundary.subject === "scene" && boundary.timestamp.slice(26, 29) !== "000",
+        inclusive: boundary.subject !== "clip" && boundary.timestamp.slice(26, 29) !== "000",
       },
       limit: size + 1,
     }),
     scenePage(),
+    wordPage(),
   ]);
   const merged = [...clips.map(row => ({
     key: row.id, timestamp: row.cursorTimestamp, id: "clip-" + row.id, subject: "clip" as const,
@@ -167,8 +222,8 @@ export async function listIssues(q: z.output<typeof issueQuery>) {
     reasons: row.reason ? [row.reason] : [], status: row.status, note: row.note, createdAt: row.createdAt,
     resolvedAt: row.status && row.status !== "open" ? row.resolvedAt ?? row.updatedAt : null,
     reporterUserId: row.userId,
-  })), ...scenes.rows].sort((a, b) =>
-    b.timestamp.localeCompare(a.timestamp) || (a.subject === b.subject ? 0 : a.subject === "clip" ? -1 : 1)
+  })), ...scenes.rows, ...words.rows].sort((a, b) =>
+    b.timestamp.localeCompare(a.timestamp) || subjectOrder[a.subject] - subjectOrder[b.subject]
   );
 
   const page = await withAttemptState(
@@ -185,6 +240,6 @@ export async function listIssues(q: z.output<typeof issueQuery>) {
     next: merged.length > size && last
       ? { ...q, cursor: [last.timestamp, last.subject, last.key].join("|") }
       : null,
-    warning: scenes.warning,
+    warning: scenes.warning ?? words.warning,
   };
 }

@@ -1,7 +1,7 @@
 // Keep in sync with webapp/lib/content-issues/subjects.ts (parseIssueRef).
 // MCP can't import Studio's path alias, so this copy stays dependency-free.
 
-const SUBJECTS = ["clip", "scene"] as const;
+const SUBJECTS = ["clip", "scene", "word"] as const;
 type Subject = (typeof SUBJECTS)[number];
 
 export type ParsedIssueRef = { subject: Subject; key: string };

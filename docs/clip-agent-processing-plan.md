@@ -70,6 +70,20 @@ Finding: the answer key is thin. Of 879 fully processed clips, 19 carry any hand
   - tag, translate: no regressions found by spot-check.
 - Needs `.env.local` (R2 and DB read). Run it on Colton's Mac or the box, or give this environment read-only credentials.
 
+#### First run, 2026-12-18 (Claude Code subagent, 40 clips, about 14 minutes and 300k tokens in all)
+| step | result vs Gemini 3.8 Flash | verdict |
+|---|---|---|
+| translate | all 572 lines answered; spot check as good or better (Gemini had a mistranslation the agent got right) | pass |
+| level | 88% exact, 100% within ±1, mean difference −0.07 | pass vs Gemini; editor calibration untested (no hand-set levels) |
+| tokenize | 100% pass production's check; 67% exact, 73% same split, boundary F1 0.96, readings 98% | style call: the agent splits finer (選手+たち, 絶対+に, です+か, 記念+写真) and reads を as お more consistently |
+| tokenize, batch per clip | 71% exact, 78% same split; identical to its per-line answer on 74% of lines | batching is no worse, so one turn per clip is fine |
+| tag | after the schema fix: 40/40 valid; format 88%, register 95%, speakers 95%, dialect 100%, topics Jaccard 0.68 | pass; it drops secondary topics and daily-life, as the prompt asks |
+| feed | 74% agreement; every disagreement is agent "out", Gemini "in" on reaction-heavy clips; 4/4 with hand decisions | stricter, follows "close call → no" literally |
+
+The first run also found a packet bug: the tag prompt never lists its vocabulary (Gemini gets it only through the responseSchema enums), so packets now append each step's answer schema as text.
+
+Open decisions before Phase 3: tokenize granularity (accept finer splits, or add a line asking for Gemini-sized units), and whether the stricter feed verdict is wanted. Codex not run yet.
+
 ### Phase 3: endpoints, only for steps that pass (shadow mode)
 All under `/api/experiments/clip-agent/`, with the existing named agent tokens.
 - `GET packets?stage=A|B&count=5[&clip=id]`: clips whose missing steps include agent steps. Returns per clip `{ clipId, stage, inputHash, promptVersion, steps: [{ step, prompts, input, outputShape }] }`.

@@ -41,6 +41,7 @@ import {
   parseClipTagAnswer,
   type ClipTagValues,
 } from "@/lib/experiments/clips/tags";
+import { withAnswerSchema } from "@/lib/experiments/clips/agent-steps";
 import { clipIsAligned, type ClipDraft } from "@/lib/experiments/clips/types";
 
 export const AGENT_EVAL_STEPS = ["tokenize", "translate", "level", "tag", "feed"] as const;
@@ -56,18 +57,6 @@ export const AGENT_EVAL_PROMPT_VERSIONS = {
 };
 
 type Tok = { text: string; reading?: string };
-
-/**
- * Gemini gets each prompt plus a responseSchema, and some prompts rely on it:
- * the tag prompt never lists its vocabulary, the schema's enums do. An agent
- * gets the same schema as text after the prompt.
- */
-export function withAnswerSchema(prompt: string, schema: object): string {
-  return `${prompt}
-
-Answer with JSON only, matching this JSON schema. Where it lists "enum" values, those are the only values allowed.
-${JSON.stringify(schema, null, 2)}`;
-}
 
 /** What the agent is given for one clip. Holds nothing it is scored against. */
 export type AgentPacket = {

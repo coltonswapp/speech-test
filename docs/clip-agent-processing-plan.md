@@ -84,22 +84,56 @@ The first run also found a packet bug: the tag prompt never lists its vocabulary
 
 Open decisions before Phase 3: tokenize granularity (accept finer splits, or add a line asking for Gemini-sized units), and whether the stricter feed verdict is wanted. Codex not run yet.
 
-### Phase 3: endpoints, only for steps that pass (shadow mode)
-All under `/api/experiments/clip-agent/`, with the existing named agent tokens.
-- `GET packets?stage=A|B&count=5[&clip=id]`: clips whose missing steps include agent steps. Returns per clip `{ clipId, stage, inputHash, promptVersion, steps: [{ step, prompts, input, outputShape }] }`.
-  - Stage A hash: line texts. Stage B hash: line texts, tokens, `en`, timings, title, channel and duration (everything the level, tag and feed prompts read).
-- `POST clips/:id/agent-step` `{ step, inputHash, promptVersion, agent, agentModel, output }`:
-  1. Zod-parse the output, then run the step's validator. A failure gives 422 with per-line errors.
-  2. Read the draft and its ETag. Check the hash, the "already done" state (or `overwrite`), and manual locks (`difficulty.source === "manual"`, `tags.manual`, `feed.manual`). A failure gives 409 `{ reason }`.
-  3. Apply only that step's fields, with the same side effects as the existing route (tokenize clears `alignment` and line `score`).
-  4. Set provenance `model: "agent:<agent>/<agentModel>"` and add a `usage[]` run with `calls: 0` and zero tokens.
-  5. Write with `If-Match`. On 412, retry from step 2 up to 3 times, then return 409 `stale`.
-- **Tokenize fallback protocol** (per failed line in the 422):
-  1. First failure: `{ line, retryPrompt }` built with `buildTokenizePrompt(text, true)`.
-  2. Second failure: `{ line, chunks: [{ index, text, prompt }] }`; the agent answers per chunk.
-  3. A chunk that still fails, or `{ line, giveUp: true }`: the server uses `basicWordSplit` and sets `basicSplit: true`, exactly as `tokenizeClipLine` does.
-  4. Lines with no Japanese are rejected with the existing message.
-- **Shadow mode:** unless the step is in `CLIP_AGENT_WRITE_STEPS`, step 5 writes the result to `experiments/clip-agent-shadow/<id>/<step>.json` and leaves the draft alone.
+### Phase 3: endpoints (shadow mode) — built 2026-12-19
+Both routes sit behind `proxy.ts`, so the existing named agent tokens work.
+
+As built, this differs from the first plan in three ways:
+- There are no stages. Each step comes as its own packet, offered once the clip is ready for it. tokenize and translate come before align; level and tag come after align and translate; feed comes once the clip has a level.
+- Each whole-clip packet carries `inputHash` = a hash of the exact prompt. If the clip changes, the prompt changes and the hash no longer matches.
+- tokenize is checked line by line. Each line is keyed by its clip line number plus a hash of its text, so the good lines can be saved while the others are retried.
+
+**`GET /api/experiments/clip-agent/packets?count=5&steps=translate,level&clip=<id>`**
+- `count` is 1–20 (default 5). `steps` defaults to all five. `clip` picks one clip.
+- Returns `{ promptVersions, writeSteps, clips: [{ clipId, title, steps: [packet], serverSteps }] }`.
+- Whole-clip packet: `{ step, promptVersion, inputHash, prompt }`. The prompt ends with the JSON answer shape.
+- Tokenize packet: `{ step: "tokenize", promptVersion, prompt, lines: [{ input, line, text, textHash }] }`. `prompt` is the batch prompt over the lines that still need tokens. `input` is the batch number, and the answer is keyed by `line`.
+- `serverSteps: ["feed"]` means the clip fails the measured feed rules. Run the existing `POST /api/experiments/clips/<id>/feed`, which makes no model call in that case.
+
+**`POST /api/experiments/clips/<id>/agent-step`**
+- Body: `{ step, agent, agentModel, promptVersion, inputHash?, overwrite?, output }`.
+  - `output` for whole-clip steps is the step's answer JSON.
+  - `output` for tokenize is `{ lines: [{ line, textHash, tokens | chunks: [{ tokens }] | giveUp: true }] }`.
+- Responses:
+  - `400`: the body is malformed.
+  - `404`: no such clip.
+  - `409 { reason }`, where `reason` is one of:
+    - `stale`: the hash doesn't match.
+    - `done`: the step is already done (pass `overwrite` to redo it).
+    - `manual`: a hand-set value blocks the step.
+    - `not-ready`
+    - `server-step`
+    - `prompt-version`
+    - `conflict`: the clip kept changing while saving.
+  - `422 { errors, retry? }`: the answer failed checks. Translate errors carry a `retryPrompt` for the missing lines. Tokenize `retry` entries carry a `retryPrompt` on the first failure, then chunk prompts.
+  - `200 { ok, mode: "shadow" | "written", step, model, retry?, skipped?, errors?, missingSteps?, agentSteps? }`. Tokenize can be `200` with some lines saved and others in `retry`.
+- Fields written match the Gemini routes:
+  - tokenize clears `alignment` and the line's `score`.
+  - translate sets `en` and `translation`.
+  - level sets `difficulty` with `source: "auto"`, after the pace floor.
+  - tag sets `tags.auto`, keeping `tags.manual`.
+  - feed sets `feed.auto`.
+- Provenance is `agent:<agent>/<agentModel>`, and a `usage` run is added with `calls: 0`.
+- The write is conditional (`If-Match`). If someone saved the clip meanwhile, the server re-checks against their version, up to 3 tries.
+- **Tokenize fallback**, per line:
+  1. Retry prompt.
+  2. Chunk prompts.
+  3. A failed chunk, or `giveUp`, gets the plain split, marked `basicSplit: true`. This is the same path `tokenizeClipLine` takes.
+- **Shadow mode:** only steps listed in `CLIP_AGENT_WRITE_STEPS` (a comma list, or `all`; empty by default) are saved to the clip. Every other step is checked the same way, then written to `experiments/clip-agent-shadow/<id>/<step>-<time>.json`.
+
+Code:
+- `lib/experiments/clips/agent-steps.ts`: packets, checks and field writes. Pure and tested.
+- `agent-commit-core.ts`: the commit loop. Tested with an in-memory store.
+- `agent-commit.ts`: R2 and env wiring.
 
 ### Phase 4: CLI and agent instructions
 - `pnpm clip:agent drive --agent claude-code --model <m> [--clip id | --queue 5]`: fetch, video-info and transcribe through the existing routes, then the Stage A packet, then align, then the Stage B packet. It writes prompt files for the agent, waits for the answer files, submits, and handles 422 and 409.

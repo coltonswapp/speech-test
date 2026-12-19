@@ -26,6 +26,7 @@ import { registerClipTools } from "./clips.ts";
 import { registerQueueAddTools } from "./queue-add.ts";
 import { registerFeedbackTools } from "./feedback.ts";
 import { registerAudioTools } from "./audio.ts";
+import { registerClipAgentTools } from "./clip-agent.ts";
 
 function jsonResult(data: unknown) {
   return {
@@ -672,6 +673,7 @@ registerClipTools(server);
 registerQueueAddTools(server);
 registerFeedbackTools(server);
 registerAudioTools(server);
+registerClipAgentTools(server);
 
 async function main() {
   const transport = new StdioServerTransport();

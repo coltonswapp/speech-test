@@ -135,10 +135,14 @@ Code:
 - `agent-commit-core.ts`: the commit loop. Tested with an in-memory store.
 - `agent-commit.ts`: R2 and env wiring.
 
-### Phase 4: CLI and agent instructions
-- `pnpm clip:agent drive --agent claude-code --model <m> [--clip id | --queue 5]`: fetch, video-info and transcribe through the existing routes, then the Stage A packet, then align, then the Stage B packet. It writes prompt files for the agent, waits for the answer files, submits, and handles 422 and 409.
-- Plus `packets`, `submit`, `status` subcommands.
-- `docs/clip-agent-processing.md`: answer with JSON only in the given shape, never edit prompts, on 422 redo only the listed lines, on 409 move on, no `patch_clip`, no deletes.
+### Phase 4: agent tools and instructions — built 2026-12-19
+- Changed from the plan: MCP tools instead of a CLI. Any agent with the Studio MCP can do the work this way.
+  - `get_clip_packets` and `submit_clip_step` live in `webapp/studio-mcp/src/clip-agent.ts`.
+  - The MCP keeps the packets, so the agent sends only its answer.
+  - Results carry `next`, which tells the agent what to do now.
+- Align (and feed on a clip that fails the rules) runs through the existing `run_clip_steps` tool with mode `"steps"`.
+- `docs/clip-agent-processing.md` has the setup and a prompt to paste.
+- A `pnpm clip:agent drive` CLI is only needed for agents without MCP. Not built.
 
 ### Phase 5: turn on writes, overnight runs
 Set `CLIP_AGENT_WRITE_STEPS` to the steps that passed. Watch the clip report: agent steps show $0 Gemini.

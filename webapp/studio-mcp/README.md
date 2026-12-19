@@ -57,6 +57,14 @@ The script tools run from `webapp/` with `webapp/.env.local` (production R2 and 
 
 Server side: `GET /api/experiments/clip-report` (`?ids=`, `?since=`) computes the per-clip checks (`lib/experiments/clips/checks.ts`) and totals, so agents see the same rules as the Studio editor.
 
+## Clip steps done by the agent itself (`src/clip-agent.ts`)
+
+The calling agent does tokenize, translate, level, tag and feed instead of Gemini, at no Gemini cost. How to start one: `docs/clip-agent-processing.md`.
+- get_clip_packets: clips with agent work, one prompt per step (`count`, `steps`, `clipId`). Kept in this MCP process for submit
+- submit_clip_step: the agent's JSON answer (`answer`; tokenize retries as `lineAnswers`) → checked and saved, or kept aside in shadow mode. Adds the prompt version, input hash and tokenize line hashes itself. Results carry `next`: what to do now
+- The source is recorded as `agent:<client>/<model>`: the client name the MCP host reports (or `CLIP_AGENT_NAME`), and `model` (or `CLIP_AGENT_MODEL`)
+- APIs: `GET /api/experiments/clip-agent/packets`, `POST /api/experiments/clips/:id/agent-step`
+
 ## Learner clip feedback (`src/feedback.ts`)
 
 Agents work the reports learners send from the app, one at a time. Each take is an attempt in Studio with server-side before/after snapshots of the clip (see docs/clip-agent-tickets-plan.md).
